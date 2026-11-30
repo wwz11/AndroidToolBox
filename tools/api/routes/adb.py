@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import threading
 import time
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
@@ -17,10 +18,11 @@ router = APIRouter()
 _selected_sn: str = ""
 
 # 短缓存：避免多页面同时轮询反复拉起 adb 子进程导致界面卡顿
-_CACHE_TTL_SEC = 1.5
+_CACHE_TTL_SEC = 2.5
 _OFFLINE_GRACE_SEC = 1.5
 _AVAIL_TTL_SEC = 30.0
 _AVAIL_FAIL_TTL_SEC = 1.5
+_DEVICES_LOCK = threading.Lock()
 _devices_cache: dict | None = None
 _devices_cache_at = 0.0
 _last_online_cache: dict | None = None
@@ -72,6 +74,11 @@ def _list_message(ready: list[str], rows: list[tuple[str, str]]) -> str:
 
 
 def _devices_payload(*, force: bool = False) -> dict:
+    with _DEVICES_LOCK:
+        return _devices_payload_unlocked(force=force)
+
+
+def _devices_payload_unlocked(*, force: bool = False) -> dict:
     global _selected_sn, _devices_cache, _devices_cache_at, _last_online_cache, _last_online_at, _adb_ready, _adb_ready_at
     now = time.monotonic()
     if (

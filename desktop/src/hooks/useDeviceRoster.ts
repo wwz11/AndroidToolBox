@@ -109,7 +109,7 @@ export function useDeviceRoster(pageActive: boolean) {
       }
     };
 
-    void refresh().finally(schedule);
+    void pollOnce();
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
       cancelled = true;

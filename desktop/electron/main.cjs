@@ -191,23 +191,8 @@ function applyTrayIcon(busy) {
 }
 
 function syncTrayBlink(busy) {
-  if (!busy) {
-    stopTrayBlink();
-    applyTrayIcon(false);
-    return;
-  }
-  applyTrayIcon(true);
-  if (trayBlinkTimer != null) return;
-  // 轻微点亮/熄灭，托盘更容易注意到有任务
-  trayBlinkTimer = setInterval(() => {
-    if (!tray || bgActivities.size === 0) {
-      stopTrayBlink();
-      applyTrayIcon(false);
-      return;
-    }
-    trayBlinkOn = !trayBlinkOn;
-    applyTrayIcon(trayBlinkOn);
-  }, 900);
+  stopTrayBlink();
+  applyTrayIcon(Boolean(busy));
 }
 
 function resolveApiLaunch() {
