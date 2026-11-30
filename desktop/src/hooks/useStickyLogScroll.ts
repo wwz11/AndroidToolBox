@@ -19,8 +19,8 @@ export function useStickyLogScroll(contentKey: unknown) {
       if (followRef.current) {
         el.scrollTop = el.scrollHeight;
         savedTopRef.current = el.scrollTop;
-      } else {
-        // React 替换文本后浏览器常重置 scrollTop，写回上翻位置
+      } else if (el.scrollTop !== savedTopRef.current) {
+        // React 替换文本后浏览器常重置 scrollTop，仅在偏移时写回上翻位置
         el.scrollTop = savedTopRef.current;
       }
     });

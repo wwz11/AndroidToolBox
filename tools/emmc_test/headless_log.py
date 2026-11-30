@@ -38,6 +38,8 @@ class HeadlessLogSession:
         self._lines: deque[str] = deque(maxlen=500)
         self._started_at: dt.datetime | None = None
         self._last_ts: dt.datetime | None = None
+        self._pending_flush: int = 0
+        self._last_flush_ts: float = 0.0
 
     @property
     def active(self) -> bool:
@@ -68,13 +70,25 @@ class HeadlessLogSession:
         return path
 
     def append(self, line: str) -> None:
+        import time
+
         with self._lock:
             if self._file is None:
                 return
             self._file.write(line + "\n")
-            self._file.flush()
             self._lines.append(line)
             self._last_ts = dt.datetime.now()
+            self._pending_flush += 1
+            now_mono = time.monotonic()
+            if (
+                self._pending_flush >= 20
+                or (now_mono - self._last_flush_ts) >= 2.0
+                or "ERROR" in line
+                or "WARNING" in line
+            ):
+                self._file.flush()
+                self._pending_flush = 0
+                self._last_flush_ts = now_mono
 
     def read_all(self) -> str:
         with self._lock:

@@ -577,6 +577,8 @@ def _load_workbook(path: Path):
 
 def _save_workbook(wb, path: Path) -> Path:
     """保存工作簿。目标被 Excel 占用时另存为带时间戳的文件并返回实际路径。"""
+    import gc
+
     _normalize_sheet_titles(wb)
     path = Path(path)
     try:
@@ -587,6 +589,8 @@ def _save_workbook(wb, path: Path) -> Path:
         alt = path.with_name(f"{path.stem}_另存{stamp}{path.suffix}")
         wb.save(alt)
         return alt
+    finally:
+        gc.collect()
 
 
 def _ensure_workbook(report_path: Path, template_path: Path) -> None:

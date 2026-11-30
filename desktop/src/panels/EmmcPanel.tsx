@@ -289,6 +289,14 @@ export default function EmmcPanel({
       return true;
     });
   }, [logLines, logLevelFilter, logQuery]);
+  const classifiedLogLines = useMemo(
+    () =>
+      filteredLogLines.map((line) => ({
+        line,
+        cls: classifyLogLine(line),
+      })),
+    [filteredLogLines],
+  );
   const logText = useMemo(() => filteredLogLines.join("\n"), [filteredLogLines]);
   const logScroll = useStickyLogScroll(logText);
 
@@ -428,15 +436,17 @@ export default function EmmcPanel({
     if (!jobId || !running) return;
     let cancelled = false;
     let timer: number | null = null;
+    let inFlight = false;
     const schedule = () => {
       if (cancelled) return;
-      const delay = !active || document.hidden ? 4000 : 1000;
+      const delay = document.hidden ? 5000 : !active ? 4000 : 1000;
       timer = window.setTimeout(() => {
         void pollOnce();
       }, delay);
     };
     const pollOnce = async () => {
-      if (cancelled) return;
+      if (cancelled || inFlight) return;
+      inFlight = true;
       try {
         const r = await api.emmcStatus(jobId, logCursorRef.current);
         if (cancelled) return;
@@ -446,7 +456,7 @@ export default function EmmcPanel({
           if (incoming.length > 0) {
             setLogs((prev) => {
               const merged = prev.concat(incoming);
-              return merged.length > 1000 ? merged.slice(-1000) : merged;
+              return merged.length > 600 ? merged.slice(-600) : merged;
             });
           }
         } else {
@@ -498,14 +508,25 @@ export default function EmmcPanel({
         }
         if (r.stress_stats) {
           const s = r.stress_stats;
-          setBackendStressStats({
+          const nextStats = {
             writePass: Number(s.write_pass) || 0,
             readPass: Number(s.read_pass) || 0,
             checkPass: Number(s.check_pass) || 0,
             writeFail: Number(s.write_fail) || 0,
             readFail: Number(s.read_fail) || 0,
             checkFail: Number(s.check_fail) || 0,
-          });
+          };
+          setBackendStressStats((prev) =>
+            prev &&
+            prev.writePass === nextStats.writePass &&
+            prev.readPass === nextStats.readPass &&
+            prev.checkPass === nextStats.checkPass &&
+            prev.writeFail === nextStats.writeFail &&
+            prev.readFail === nextStats.readFail &&
+            prev.checkFail === nextStats.checkFail
+              ? prev
+              : nextStats,
+          );
         }
         setCurrentStep(r.current_step || "");
         setStepsDone(Number(r.steps_done) || 0);
@@ -523,6 +544,7 @@ export default function EmmcPanel({
       } catch {
         /* ignore poll */
       } finally {
+        inFlight = false;
         schedule();
       }
     };
@@ -979,8 +1001,10 @@ export default function EmmcPanel({
       };
     }
     const timer = window.setInterval(() => {
-      void refreshAgentStatus(true);
-    }, 5000);
+      if (!runningRef.current && !document.hidden) {
+        void refreshAgentStatus(true);
+      }
+    }, 10000);
     return () => {
       cancelled = true;
       window.clearInterval(timer);
@@ -994,11 +1018,27 @@ export default function EmmcPanel({
       if (!runningRef.current && r.installed && r.state === "RUNNING") {
         const resetRes = await api.emmcAgentReset(deviceSn);
         if (resetRes.status) {
-          setAgentStatus(resetRes.status as typeof agentStatus);
+          const st = resetRes.status as typeof agentStatus;
+          setAgentStatus((prev) =>
+            prev &&
+            st &&
+            prev.installed === st.installed &&
+            prev.state === st.state &&
+            prev.current_round === st.current_round
+              ? prev
+              : st,
+          );
           return;
         }
       }
-      setAgentStatus(r);
+      setAgentStatus((prev) =>
+        prev &&
+        prev.installed === r.installed &&
+        prev.state === r.state &&
+        prev.current_round === r.current_round
+          ? prev
+          : r,
+      );
     } catch (e) {
       if (!silent) toast.push(`查询设备端 Agent 失败：${toErrorMessage(e)}`, "err");
     }
@@ -2168,23 +2208,20 @@ export default function EmmcPanel({
               </Button>
             </div>
           </div>
-          {filteredLogLines.length ? (
+          {classifiedLogLines.length ? (
             <pre
               className="log emmc-log"
               ref={logScroll.ref}
               onScroll={logScroll.onScroll}
             >
-              {filteredLogLines.map((line, i) => {
-                const cls = classifyLogLine(line);
-                return (
-                  <span
-                    key={i}
-                    className={`emmc-log-line${cls ? ` ${cls}` : ""}`}
-                  >
-                    {line}
-                  </span>
-                );
-              })}
+              {classifiedLogLines.map(({ line, cls }, i) => (
+                <span
+                  key={i}
+                  className={`emmc-log-line${cls ? ` ${cls}` : ""}`}
+                >
+                  {line}
+                </span>
+              ))}
             </pre>
           ) : (
             <div className="emmc-log-empty">
