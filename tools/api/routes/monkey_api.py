@@ -91,7 +91,7 @@ def monkey_start(body: MonkeyStartBody | None = None, device: str = Query(...)) 
         if old_id and old_id in _JOBS and _JOBS[old_id].state == "running":
             raise HTTPException(status_code=409, detail="该设备已有 Monkey 任务进行中")
         evict_finished_jobs(
-            _JOBS, is_running=lambda j: j.state == "running", max_finished=50
+            _JOBS, is_running=lambda j: j.state == "running", max_finished=10
         )
         job_id = uuid.uuid4().hex[:12]
         job = _MonkeyJob(

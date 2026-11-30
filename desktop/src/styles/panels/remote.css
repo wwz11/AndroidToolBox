@@ -781,8 +781,7 @@
   z-index: 2;
   appearance: none;
   border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border));
-  background: color-mix(in srgb, var(--surface) 88%, transparent);
-  backdrop-filter: blur(8px);
+  background: var(--surface);
   color: var(--text);
   padding: 5px 14px;
   border-radius: 999px;

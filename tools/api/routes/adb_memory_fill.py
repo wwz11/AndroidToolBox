@@ -134,7 +134,7 @@ def fill_memory(body: FillMemoryBody | None = None, device: str = Query(...)) ->
             started_at=datetime.now().isoformat(timespec="seconds"),
         )
         evict_finished_jobs(
-            _FILL_JOBS, is_running=lambda j: j.state == "running", max_finished=50
+            _FILL_JOBS, is_running=lambda j: j.state == "running", max_finished=10
         )
         _FILL_JOBS[job_id] = job
         _FILL_BY_DEVICE[sn] = job_id

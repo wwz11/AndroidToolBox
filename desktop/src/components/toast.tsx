@@ -140,7 +140,16 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const [filterDevice, setFilterDevice] = useState("all");
   const lastStatusRef = useRef("");
   const historyOpenRef = useRef(false);
+  const timersRef = useRef<Set<number>>(new Set());
   historyOpenRef.current = historyOpen;
+
+  useEffect(() => {
+    const timers = timersRef.current;
+    return () => {
+      for (const id of timers) window.clearTimeout(id);
+      timers.clear();
+    };
+  }, []);
 
   const setHistoryOpen = useCallback((open: boolean) => {
     setHistoryOpenState(open);
@@ -186,7 +195,11 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         setUnreadCount((c) => Math.min(99, c + 1));
       }
       const ms = tone === "err" ? 7000 : tone === "warn" ? 5500 : 3500;
-      window.setTimeout(() => dismiss(id), ms);
+      const timerId = window.setTimeout(() => {
+        timersRef.current.delete(timerId);
+        dismiss(id);
+      }, ms);
+      timersRef.current.add(timerId);
     },
     [dismiss],
   );

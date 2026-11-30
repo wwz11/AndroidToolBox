@@ -489,8 +489,7 @@
   place-items: center;
   border: 1.5px dashed var(--accent);
   border-radius: var(--radius-md, 8px);
-  background: color-mix(in srgb, var(--accent-soft) 88%, transparent);
-  backdrop-filter: blur(2px);
+  background: color-mix(in srgb, var(--accent-soft) 94%, transparent);
   color: var(--accent);
   font-size: 14px;
   font-weight: 600;
@@ -765,8 +764,7 @@
   padding: 11px 13px;
   border-radius: 12px;
   border: 1px solid color-mix(in srgb, var(--border-strong) 80%, transparent);
-  background: color-mix(in srgb, var(--surface) 90%, transparent);
-  backdrop-filter: blur(12px);
+  background: var(--surface);
   box-shadow:
     0 12px 28px color-mix(in srgb, #000 18%, transparent),
     0 2px 6px color-mix(in srgb, #000 8%, transparent);

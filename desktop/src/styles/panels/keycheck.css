@@ -425,8 +425,7 @@ input.field.keycheck-query {
 
 .keycheck-table th {
   position: sticky;
-  background: color-mix(in srgb, var(--surface-2) 94%, transparent);
-  backdrop-filter: blur(8px);
+  background: var(--surface-2);
   color: var(--muted);
   font-size: 12px;
   font-weight: 650;

@@ -1010,8 +1010,7 @@ input.field.net {
   align-items: center;
   justify-content: center;
   padding: 24px 16px;
-  background: color-mix(in srgb, var(--surface) 78%, transparent);
-  backdrop-filter: blur(2px);
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
 }
 
 .session-stack {
@@ -2643,8 +2642,7 @@ input.field.net {
   position: fixed;
   inset: 0;
   z-index: 50;
-  background: color-mix(in srgb, var(--bg) 18%, rgba(15, 20, 25, 0.46));
-  backdrop-filter: blur(6px);
+  background: color-mix(in srgb, var(--bg) 22%, rgba(15, 20, 25, 0.58));
   display: flex;
   align-items: center;
   justify-content: center;

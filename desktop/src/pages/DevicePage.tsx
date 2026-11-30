@@ -405,7 +405,7 @@ export default function DevicePage({ pageActive = true }: Props) {
                   >
                     <RemotePanel
                       deviceSn={s.sn}
-                      active={s.id === sessions.activeId && subTab === "遥控"}
+                      active={pageActive && s.id === sessions.activeId && subTab === "遥控"}
                       deviceOnline={roster.onlineSet.has(s.sn)}
                       onHoldChange={(hold) => markRecordHold(s.sn, hold)}
                     />

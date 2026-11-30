@@ -557,7 +557,7 @@ def start_job(body: StartBody) -> dict:
                 job.finished_at = datetime.now().isoformat(timespec="seconds")
 
     with _LOCK:
-        evict_finished_jobs(_JOBS, is_running=lambda j: j.running, max_finished=50)
+        evict_finished_jobs(_JOBS, is_running=lambda j: j.running, max_finished=10)
         _JOBS[job_id] = job
     threading.Thread(target=_run, name=f"emmc-{job_id}", daemon=True).start()
     return {

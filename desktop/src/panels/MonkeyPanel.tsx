@@ -429,7 +429,7 @@ export default function MonkeyPanel({
           if (maxInj) setInjected((prev) => Math.max(prev, maxInj));
           setLogs((prev) => {
             const next = [...prev, ...r.logs];
-            return next.length > 2500 ? next.slice(-2000) : next;
+            return next.length > 1000 ? next.slice(-800) : next;
           });
         }
         logCursorRef.current = r.log_cursor;
