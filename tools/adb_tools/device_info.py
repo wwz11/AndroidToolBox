@@ -877,6 +877,28 @@ def collect_device_card(device: str | None) -> dict:
         if not ok:
             failed += 1
 
+    def _first_prop(candidates: tuple[str, ...]) -> str:
+        for prop_name in candidates:
+            val, ok = _prop_lookup(device, prop_name, dump)
+            if ok and (val or "").strip():
+                cleaned = val.strip()
+                props[prop_name] = cleaned
+                return cleaned
+        return ""
+
+    soc_mfg = _first_prop(("ro.soc.manufacturer",))
+    soc_model = _first_prop(
+        ("ro.soc.model", "ro.hardware.chipname", "ro.mediatek.platform", "ro.board.platform")
+    )
+    platform = _first_prop(("ro.board.platform", "ro.mediatek.platform"))
+    info["soc_manufacturer"] = soc_mfg
+    info["soc_model"] = soc_model
+    info["platform"] = platform
+    if soc_mfg and soc_model and soc_mfg.lower() not in soc_model.lower():
+        info["soc"] = f"{soc_mfg} {soc_model}"
+    else:
+        info["soc"] = soc_model or soc_mfg
+
     info["locale"] = ""
     for loc_prop in (
         "persist.sys.locale",

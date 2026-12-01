@@ -14,12 +14,14 @@ type FieldDef = { key: string; label: string; mono?: boolean };
 type DetailSection = { title: string; rows: FieldDef[] };
 
 const COPY_FIELDS: FieldDef[] = [
-  { key: "model", label: "型号" },
-  { key: "brand", label: "品牌" },
-  { key: "manufacturer", label: "厂商" },
-  { key: "board", label: "Board" },
-  { key: "device", label: "Device" },
-  { key: "product", label: "Product" },
+  { key: "model", label: "型号 (Build.MODEL)" },
+  { key: "brand", label: "品牌 (Build.BRAND)" },
+  { key: "manufacturer", label: "厂商 (Build.MANUFACTURER)" },
+  { key: "board", label: "Board (Build.BOARD)" },
+  { key: "device", label: "Device (Build.DEVICE)" },
+  { key: "product", label: "Product (Build.PRODUCT)" },
+  { key: "soc", label: "芯片 (SoC)" },
+  { key: "platform", label: "平台 (Platform)" },
   { key: "hardware", label: "硬件" },
   { key: "serial", label: "序列号" },
   { key: "version", label: "软件版本" },
@@ -50,9 +52,8 @@ const DETAIL_SECTIONS: DetailSection[] = [
   {
     title: "基本信息",
     rows: [
-      { key: "model", label: "型号" },
-      { key: "brand", label: "品牌" },
-      { key: "manufacturer", label: "厂商" },
+      { key: "soc", label: "芯片 (SoC)", mono: true },
+      { key: "platform", label: "平台 (Platform)", mono: true },
       { key: "android", label: "Android" },
       { key: "sdk", label: "SDK" },
       { key: "build_type", label: "构建类型" },
@@ -62,12 +63,19 @@ const DETAIL_SECTIONS: DetailSection[] = [
     ],
   },
   {
-    title: "产品标识",
+    title: "Build 与产品标识",
     rows: [
-      { key: "board", label: "Board", mono: true },
-      { key: "device", label: "Device", mono: true },
-      { key: "product", label: "Product", mono: true },
-      { key: "hardware", label: "硬件" },
+      { key: "model", label: "Build.MODEL (ro.product.model)", mono: true },
+      { key: "brand", label: "Build.BRAND (ro.product.brand)", mono: true },
+      { key: "product", label: "Build.PRODUCT (ro.product.name)", mono: true },
+      { key: "device", label: "Build.DEVICE (ro.product.device)", mono: true },
+      {
+        key: "manufacturer",
+        label: "Build.MANUFACTURER (ro.product.manufacturer)",
+        mono: true,
+      },
+      { key: "board", label: "Build.BOARD (ro.product.board)", mono: true },
+      { key: "hardware", label: "硬件 (ro.hardware)", mono: true },
       { key: "abi", label: "ABI", mono: true },
       { key: "abi_list", label: "ABI 列表", mono: true },
     ],
@@ -152,20 +160,8 @@ function shouldShowDetail(
   const ver = info.version;
   const bid = info.build_id;
   const inc = info.incremental;
-  const model = info.model;
-  const device = info.device;
-  const product = info.product;
-  const hardware = info.hardware;
-  const board = info.board;
   const abi = info.abi;
 
-  if (key === "brand" && same(val, model)) return false;
-  if (
-    key === "manufacturer" &&
-    (same(val, model) || same(val, info.brand))
-  ) {
-    return false;
-  }
   if (key === "build_id") {
     if (same(bid, ver) || containsNorm(ver, bid) || containsNorm(bid, ver)) {
       return false;
@@ -181,32 +177,7 @@ function shouldShowDetail(
       return false;
     }
   }
-  if (
-    key === "device" ||
-    key === "product" ||
-    key === "hardware" ||
-    key === "board"
-  ) {
-    if (
-      same(val, model) ||
-      same(val, info.brand) ||
-      same(val, info.manufacturer)
-    ) {
-      return false;
-    }
-  }
-  if (key === "product" && same(product, device)) return false;
-  if (key === "board" && (same(board, device) || same(board, product))) {
-    return false;
-  }
-  if (
-    key === "hardware" &&
-    (same(hardware, device) ||
-      same(hardware, product) ||
-      same(hardware, board))
-  ) {
-    return false;
-  }
+  if (key === "platform" && same(val, info.soc)) return false;
   if (key === "abi_list") {
     if (
       same(val, abi) ||
@@ -371,6 +342,7 @@ export default function InfoPanel({ deviceSn, snOk, active, onStatus }: Props) {
 
   function copyAll() {
     const lines: string[] = [`# device ${deviceSn}`, ""];
+    const buildKeys = new Set(["model", "brand", "manufacturer", "board", "device", "product"]);
     const seen = new Set<string>();
     for (const row of COPY_FIELDS) {
       const val =
@@ -379,8 +351,7 @@ export default function InfoPanel({ deviceSn, snOk, active, onStatus }: Props) {
           : trimVal(info[row.key]);
       if (!val) continue;
       const n = norm(val);
-      // 复制清单也去重：同值只出现一次（保留靠前的标签）
-      if (seen.has(n)) continue;
+      if (!buildKeys.has(row.key) && seen.has(n)) continue;
       seen.add(n);
       lines.push(`${row.label}: ${val}`);
     }
