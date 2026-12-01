@@ -8,7 +8,7 @@ set "ROOT=%CD%"
 
 echo ========================================
 echo  AndroidTVTestToolBox Desktop - all-in-one pack
-echo  Bundles: NSIS Setup (.exe) + Portable + Upgrade zip
+echo  Bundles: NSIS Setup (.exe) + Portable zip
 echo  Target PC needs NO Python / adb install
 echo ========================================
 echo.
@@ -27,7 +27,6 @@ if not defined APP_VER (
 )
 if not defined APP_VER set "APP_VER=0.0.0"
 set "ZIP_NAME=%ROOT%\dist\AndroidTVTestToolBox-Desktop_portable_!APP_VER!.zip"
-set "UPGRADE_ZIP_NAME=%ROOT%\dist\AndroidTVTestToolBox-Desktop_upgrade_!APP_VER!.zip"
 
 echo [0/6] Fetch / verify vendor resources
 call "%ROOT%\build\fetch_platform_tools.bat"
@@ -130,7 +129,7 @@ if not exist "%REL%\latest.yml" (
   exit /b 1
 )
 
-echo [6/6] Mirror + Setup .exe + portable zip + upgrade zip
+echo [6/6] Mirror + Setup .exe + portable zip
 "%PY%" "%ROOT%\scripts\cleanup_old_setups.py" "%REL%" "!APP_VER!"
 if not exist "%ROOT%\dist" mkdir "%ROOT%\dist" >nul 2>&1
 copy /Y "!SETUP!" "%ROOT%\dist\" >nul
@@ -149,14 +148,9 @@ if errorlevel 8 (
 echo [*] Creating portable zip ...
 call :make_zip "!ZIP_NAME!" ZIP_OK
 
-echo [*] Creating upgrade zip ...
-copy /Y "%ROOT%\scripts\upgrade_desktop.bat" "%ROOT%\dist\AndroidTVTestToolBox-Desktop\升级.bat" >nul
-call :make_zip "!UPGRADE_ZIP_NAME!" UPGRADE_ZIP_OK
-del /f /q "%ROOT%\dist\AndroidTVTestToolBox-Desktop\升级.bat" >nul 2>&1
-
 echo.
 echo ========================================
-echo  All packs ready (Setup + Portable + Upgrade).
+echo  All packs ready (Setup + Portable).
 echo  Setup:       %ROOT%\dist\AndroidTVTestToolBox-Setup-!APP_VER!.exe
 echo  Feed:        %ROOT%\dist\latest.yml
 echo  Folder:      %OUT%\AndroidTVTestToolBox.exe
@@ -166,12 +160,6 @@ if "!ZIP_OK!"=="1" (
 ) else (
   echo  Portable:    FAILED - close Explorer under dist and retry zip step
 )
-if "!UPGRADE_ZIP_OK!"=="1" (
-  echo  Upgrade:     !UPGRADE_ZIP_NAME!
-) else (
-  echo  Upgrade:     FAILED - close Explorer under dist and retry zip step
-)
-echo  Upgrade usage: unzip Upgrade zip and run 升级.bat, or run Setup .exe.
 echo  Data: %%LOCALAPPDATA%%\AndroidTVTestToolBox
 echo ========================================
 endlocal
