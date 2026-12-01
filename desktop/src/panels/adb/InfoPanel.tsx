@@ -47,18 +47,25 @@ const COPY_FIELDS: FieldDef[] = [
   { key: "fingerprint", label: "Fingerprint" },
 ];
 
+const BUILD_KEYS = new Set([
+  "model",
+  "brand",
+  "manufacturer",
+  "board",
+  "device",
+  "product",
+]);
+
 /** 明细分区（速览指标已展示的值会再过滤） */
 const DETAIL_SECTIONS: DetailSection[] = [
   {
-    title: "基本信息",
+    title: "系统与芯片",
     rows: [
       { key: "soc", label: "芯片 (SoC)", mono: true },
       { key: "platform", label: "平台 (Platform)", mono: true },
       { key: "android", label: "Android" },
-      { key: "sdk", label: "SDK" },
-      { key: "build_type", label: "构建类型" },
-      { key: "build_tags", label: "构建标签", mono: true },
       { key: "version", label: "软件版本", mono: true },
+      { key: "security_patch", label: "安全补丁" },
       { key: "serial", label: "序列号", mono: true },
     ],
   },
@@ -77,30 +84,18 @@ const DETAIL_SECTIONS: DetailSection[] = [
       { key: "board", label: "Build.BOARD (ro.product.board)", mono: true },
       { key: "hardware", label: "硬件 (ro.hardware)", mono: true },
       { key: "abi", label: "ABI", mono: true },
-      { key: "abi_list", label: "ABI 列表", mono: true },
     ],
   },
   {
-    title: "构建信息",
-    rows: [
-      { key: "incremental", label: "内部版本", mono: true },
-      { key: "build_id", label: "Build ID", mono: true },
-      { key: "security_patch", label: "安全补丁" },
-      { key: "fingerprint", label: "Fingerprint", mono: true },
-    ],
-  },
-  {
-    title: "显示与区域",
+    title: "显示、区域与其它",
     rows: [
       { key: "display", label: "分辨率", mono: true },
       { key: "density", label: "密度" },
       { key: "locale", label: "语言区域" },
       { key: "timezone", label: "时区", mono: true },
+      { key: "bootloader", label: "Bootloader", mono: true },
+      { key: "fingerprint", label: "Fingerprint", mono: true },
     ],
-  },
-  {
-    title: "其它",
-    rows: [{ key: "bootloader", label: "Bootloader", mono: true }],
   },
 ];
 
@@ -113,6 +108,15 @@ function fieldValue(
   key: string,
   deviceSn = "",
 ): string {
+  if (key === "android") {
+    const a = trimVal(info.android);
+    const sdk = trimVal(info.sdk);
+    if (a && sdk) return `${a} (SDK ${sdk})`;
+    return a || (sdk ? `SDK ${sdk}` : "");
+  }
+  if (key === "abi") {
+    return trimVal(info.abi_list) || trimVal(info.abi);
+  }
   const v = trimVal(info[key]);
   if (v) return v;
   if (key === "serial") return trimVal(deviceSn);
@@ -155,39 +159,12 @@ function shouldShowDetail(
   const val = fieldValue(info, key, deviceSn);
   if (!val) return false;
   const n = norm(val);
-  if (shown.has(n)) return false;
+  if (!BUILD_KEYS.has(key) && shown.has(n)) return false;
 
   const ver = info.version;
-  const bid = info.build_id;
-  const inc = info.incremental;
-  const abi = info.abi;
-
-  if (key === "build_id") {
-    if (same(bid, ver) || containsNorm(ver, bid) || containsNorm(bid, ver)) {
-      return false;
-    }
-  }
-  if (key === "incremental") {
-    if (
-      same(inc, ver) ||
-      same(inc, bid) ||
-      containsNorm(ver, inc) ||
-      containsNorm(bid, inc)
-    ) {
-      return false;
-    }
-  }
   if (key === "platform" && same(val, info.soc)) return false;
-  if (key === "abi_list") {
-    if (
-      same(val, abi) ||
-      (containsNorm(val, abi) && !val.includes(","))
-    ) {
-      return false;
-    }
-  }
-  if (key === "build_tags" && same(val, info.build_type)) return false;
-  if (key === "fingerprint" && (same(val, ver) || same(val, bid))) return false;
+  if (key === "hardware" && containsNorm(info.soc, val)) return false;
+  if (key === "fingerprint" && same(val, ver)) return false;
   if (key === "bootloader") {
     const junk = new Set(["unknown", "n/a", "na", "none", "0"]);
     if (junk.has(n)) return false;
@@ -308,7 +285,7 @@ export default function InfoPanel({ deviceSn, snOk, active, onStatus }: Props) {
       for (const row of sec.rows) {
         if (!shouldShowDetail(row.key, info, shown, deviceSn)) continue;
         const n = norm(fieldValue(info, row.key, deviceSn));
-        shown.add(n);
+        if (!BUILD_KEYS.has(row.key)) shown.add(n);
         rows.push(row);
       }
       if (rows.length) sections.push({ title: sec.title, rows });
@@ -342,7 +319,6 @@ export default function InfoPanel({ deviceSn, snOk, active, onStatus }: Props) {
 
   function copyAll() {
     const lines: string[] = [`# device ${deviceSn}`, ""];
-    const buildKeys = new Set(["model", "brand", "manufacturer", "board", "device", "product"]);
     const seen = new Set<string>();
     for (const row of COPY_FIELDS) {
       const val =
@@ -351,7 +327,7 @@ export default function InfoPanel({ deviceSn, snOk, active, onStatus }: Props) {
           : trimVal(info[row.key]);
       if (!val) continue;
       const n = norm(val);
-      if (!buildKeys.has(row.key) && seen.has(n)) continue;
+      if (!BUILD_KEYS.has(row.key) && seen.has(n)) continue;
       seen.add(n);
       lines.push(`${row.label}: ${val}`);
     }
