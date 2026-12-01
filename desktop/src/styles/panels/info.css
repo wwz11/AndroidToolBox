@@ -1,7 +1,7 @@
 /* 设备信息卡 — 按面板自身宽度适配，窄时单列可滚完 */
 
 .info-panel {
-  --info-label-w: 88px;
+  --info-label-w: 146px;
   container-type: inline-size;
   container-name: info;
   display: flex;
@@ -184,7 +184,7 @@
 }
 
 .info-section {
-  padding: 6px 8px 2px;
+  padding: 10px 12px 6px;
   min-width: 0;
 }
 
@@ -193,7 +193,7 @@
 }
 
 .info-section-title {
-  margin: 0 8px 4px;
+  margin: 0 8px 6px;
   font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.04em;
@@ -206,7 +206,7 @@
   display: grid;
   /* 宽面板两列；窄面板由 container 改为单列 */
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0;
+  gap: 2px 12px;
   padding: 0;
   min-width: 0;
 }
@@ -218,12 +218,12 @@
 .info-row {
   display: grid;
   grid-template-columns: var(--info-label-w) minmax(0, 1fr);
-  gap: 8px;
-  align-items: start;
+  gap: 10px;
+  align-items: baseline;
   width: 100%;
   max-width: 100%;
   margin: 0;
-  padding: 8px;
+  padding: 7px 8px;
   border: 0;
   border-radius: var(--radius-sm, 6px);
   background: transparent;
@@ -243,6 +243,7 @@
   font-size: 12px;
   color: var(--muted);
   line-height: 1.4;
+  white-space: nowrap;
   flex-shrink: 0;
 }
 
