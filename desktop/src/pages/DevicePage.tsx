@@ -111,6 +111,18 @@ export default function DevicePage({ pageActive = true }: Props) {
       .filter((s) => !s.placeholder && prev.has(s.sn) && !roster.onlineSet.has(s.sn))
       .map((s) => s.sn);
     prevOnlineRef.current = roster.onlineSet;
+    setRootedBySn((cur) => {
+      let changed = false;
+      const next: Record<string, boolean> = {};
+      for (const [sn, val] of Object.entries(cur)) {
+        if (val && roster.onlineSet.has(sn)) {
+          next[sn] = true;
+        } else if (val) {
+          changed = true;
+        }
+      }
+      return changed ? next : cur;
+    });
     if (!dropped.length) return;
     roster.setStatus(
       dropped.length === 1
