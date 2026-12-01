@@ -517,7 +517,6 @@
 .emmc-step-verdict.is-running {
   color: var(--warn-text);
   background: var(--warn-soft);
-  animation: emmc-step-pulse 1.1s ease-in-out infinite;
 }
 
 .emmc-step.result-pass {

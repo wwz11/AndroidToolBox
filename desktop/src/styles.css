@@ -463,7 +463,6 @@ select {
   border-radius: 50%;
   background: var(--activity-dot);
   box-shadow: 0 0 0 2px var(--activity-bg);
-  animation: nav-activity-pulse 1.1s ease-in-out infinite;
 }
 
 .nav-item:hover {

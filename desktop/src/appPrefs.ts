@@ -51,7 +51,7 @@ export const DEFAULT_APP_PREFS: AppPrefs = {
   devicePollMs: 4000,
   logcatAutoSave: true,
   logcatMaxLines: 3000,
-  shellScrollback: 20000,
+  shellScrollback: 5000,
   shellAutoLogDefault: true,
   serialBaudDefault: 115200,
   serialAutoLogDefault: true,

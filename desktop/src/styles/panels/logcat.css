@@ -555,7 +555,6 @@
   margin-right: 5px;
   border-radius: 50%;
   background: currentColor;
-  animation: logcatPulse 1.4s ease-in-out infinite;
 }
 
 @keyframes logcatPulse {

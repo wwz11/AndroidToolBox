@@ -267,7 +267,6 @@ input.field.keycheck-query {
   border-radius: 50%;
   background: currentColor;
   box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 28%, transparent);
-  animation: remote-pulse 1s ease-in-out infinite;
 }
 
 .keycheck-stage.is-again .keycheck-stage-action {

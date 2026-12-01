@@ -40,7 +40,6 @@
 
 .remote-dot.wait {
   background: var(--warn, #f59e0b);
-  animation: remote-pulse 1s ease-in-out infinite;
 }
 
 @keyframes remote-pulse {
@@ -95,10 +94,6 @@
 .remote-badge.is-rec {
   background: var(--danger);
   color: #fff;
-}
-
-.remote-badge.is-rec {
-  animation: remote-rec-blink 1s ease-in-out infinite;
 }
 
 .remote-badge.is-wait {
@@ -249,7 +244,6 @@
   left: 60px;
   background: var(--danger);
   color: #fff;
-  animation: remote-rec-blink 1s ease-in-out infinite;
 }
 
 @keyframes remote-rec-blink {

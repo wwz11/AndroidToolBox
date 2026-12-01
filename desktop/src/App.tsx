@@ -250,6 +250,10 @@ export default function App() {
     let timer = 0;
 
     const tick = async () => {
+      if (document.hidden) {
+        timer = window.setTimeout(tick, 15000);
+        return;
+      }
       try {
         // 一次请求拿到版本与 api_rev，避免双轮询
         const v = await api.version();
@@ -294,8 +298,16 @@ export default function App() {
     };
 
     void tick();
+    const onVisibility = () => {
+      if (!document.hidden && !cancelled) {
+        if (timer) window.clearTimeout(timer);
+        void tick();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
     return () => {
       cancelled = true;
+      document.removeEventListener("visibilitychange", onVisibility);
       if (timer) window.clearTimeout(timer);
     };
   }, []);
