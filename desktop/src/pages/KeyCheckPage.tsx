@@ -107,44 +107,12 @@ function actualTone(expected: string, actual: string, slot: "page" | "usage"): s
   return codesMatch(expected, actual, slot) ? " is-ok" : " is-diff";
 }
 
-function hydrateRow(raw: unknown, index: number): KeyRow | null {
-  if (!raw || typeof raw !== "object") return null;
-  const src = raw as Partial<KeyRow>;
-  const id = String(src.id || "").trim() || `legacy-${index}`;
-  return {
-    id,
-    name: String(src.name || ""),
-    page: String(src.page || ""),
-    usage: String(src.usage || ""),
-    actualPage: String(src.actualPage || ""),
-    actualUsage: String(src.actualUsage || ""),
-    repeatMismatch: Boolean(src.repeatMismatch),
-    awaitingRepeat: Boolean(src.awaitingRepeat),
-  };
-}
-
-function rowsFromUnknown(raw: unknown): KeyRow[] {
-  if (!Array.isArray(raw)) return [];
-  const rows: KeyRow[] = [];
-  raw.forEach((item, index) => {
-    const row = hydrateRow(item, index);
-    if (row) rows.push(row);
-  });
-  return rows.slice(0, MAX_KEYS);
-}
-
-function loadRows(): KeyRow[] {
+function clearLegacyRowsCache() {
   try {
-    const raw = localStorage.getItem(ROWS_KEY);
-    if (!raw) return [];
-    return rowsFromUnknown(JSON.parse(raw) as unknown);
+    localStorage.removeItem(ROWS_KEY);
   } catch {
-    return [];
+    /* ignore */
   }
-}
-
-function saveRows(list: KeyRow[]) {
-  localStorage.setItem(ROWS_KEY, JSON.stringify(list));
 }
 
 function idHint(devices: KeyHidId[]): string {
@@ -172,8 +140,7 @@ export default function KeyCheckPage({
 }: Props) {
   const dialog = useDialog();
   const setStatus = useStatusNotify();
-  const initial = useMemo(loadRows, []);
-  const [keyRows, setKeyRows] = useState(initial);
+  const [keyRows, setKeyRows] = useState<KeyRow[]>([]);
   const [hidIds, setHidIds] = useState<KeyHidId[]>([]);
   const [idNote, setIdNote] = useState("正在查询");
   const [idLoading, setIdLoading] = useState(false);
@@ -255,13 +222,12 @@ export default function KeyCheckPage({
     };
   }, [active, deviceOnline, deviceSn]);
 
+  useEffect(() => {
+    clearLegacyRowsCache();
+  }, []);
+
   function commitRows(next: KeyRow[]) {
     const list = next.slice(0, MAX_KEYS);
-    try {
-      saveRows(list);
-    } catch {
-      setStatus("按键保存失败");
-    }
     rowsRef.current = list;
     setKeyRows(list);
   }
