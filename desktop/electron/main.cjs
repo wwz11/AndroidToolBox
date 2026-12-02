@@ -13,7 +13,9 @@ const {
 const path = require("node:path");
 const fs = require("node:fs");
 const crypto = require("node:crypto");
-const { spawn, execSync } = require("node:child_process");
+const { spawn, exec } = require("node:child_process");
+const { promisify } = require("node:util");
+const execAsync = promisify(exec);
 const http = require("node:http");
 const { autoUpdater } = require("electron-updater");
 
@@ -1389,17 +1391,23 @@ async function startManagedApi(opts = {}) {
     const launch = resolveApiLaunch();
     if (process.platform === "win32") {
       try {
-        const out = execSync(`netstat -ano -p tcp | findstr :${API_PORT}`, {
-          encoding: "utf8",
-          stdio: ["ignore", "pipe", "ignore"],
-          windowsHide: true,
-        });
-        for (const line of out.split(/\r?\n/)) {
+        const { stdout: out } = await execAsync(
+          `netstat -ano -p tcp | findstr :${API_PORT}`,
+          {
+            encoding: "utf8",
+            timeout: 5000,
+            windowsHide: true,
+          },
+        );
+        for (const line of String(out || "").split(/\r?\n/)) {
           const parts = line.trim().split(/\s+/);
           if (parts.length >= 5 && parts[1].endsWith(`:${API_PORT}`) && parts[3] === "LISTENING") {
             const pid = Number(parts[4]);
             if (pid > 0 && pid !== process.pid) {
-              execSync(`taskkill /F /T /PID ${pid}`, { stdio: "ignore", windowsHide: true });
+              await execAsync(`taskkill /F /T /PID ${pid}`, {
+                timeout: 5000,
+                windowsHide: true,
+              }).catch(() => {});
             }
           }
         }
