@@ -17,6 +17,14 @@ const { spawn, execSync } = require("node:child_process");
 const http = require("node:http");
 const { autoUpdater } = require("electron-updater");
 
+// 避免 Windows 最小化/托盘隐藏后 Chromium 丢弃合成表面导致恢复时白屏或卡顿
+if (process.platform === "win32") {
+  app.commandLine.appendSwitch(
+    "disable-features",
+    "CalculateNativeWinOcclusion",
+  );
+}
+
 const DEV_SERVER = process.env.VITE_DEV_SERVER || "";
 const API_PORT = process.env.TOOLBOX_API_PORT || "17831";
 let API_URL = process.env.TOOLBOX_API_URL || `http://127.0.0.1:${API_PORT}`;
@@ -1482,9 +1490,22 @@ function showMainWindow() {
     createWindow();
     return;
   }
+  if (mainWindow.webContents.isCrashed()) {
+    appendLauncherLog("[renderer] crashed before showMainWindow, reloading");
+    try {
+      mainWindow.webContents.reload();
+    } catch {
+      /* ignore */
+    }
+  }
   if (mainWindow.isMinimized()) mainWindow.restore();
   mainWindow.show();
   mainWindow.focus();
+  try {
+    mainWindow.webContents.invalidate();
+  } catch {
+    /* ignore */
+  }
   refreshTrayUi();
 }
 
@@ -1831,6 +1852,23 @@ function createWindow() {
   };
   mainWindow.on("maximize", emitMaximized);
   mainWindow.on("unmaximize", emitMaximized);
+  const forceRepaint = () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    try {
+      mainWindow.webContents.invalidate();
+    } catch {
+      /* ignore */
+    }
+  };
+  mainWindow.on("show", forceRepaint);
+  mainWindow.on("restore", forceRepaint);
+  mainWindow.on("unresponsive", () => {
+    appendLauncherLog("[renderer] window unresponsive");
+  });
+  mainWindow.on("responsive", () => {
+    appendLauncherLog("[renderer] window responsive again");
+    forceRepaint();
+  });
 
   mainWindow.on("close", (e) => {
     if (quitting) return;
@@ -1974,6 +2012,19 @@ function createWindow() {
 
   loadMainContent();
 }
+
+if (gotSingleLock) app.on("child-process-gone", (_e, details) => {
+  appendLauncherLog(
+    `[electron] child-process-gone type=${details?.type || "unknown"} reason=${details?.reason || "unknown"} exitCode=${details?.exitCode ?? "?"}`,
+  );
+  if (details?.type === "GPU" && mainWindow && !mainWindow.isDestroyed()) {
+    try {
+      mainWindow.webContents.invalidate();
+    } catch {
+      /* ignore */
+    }
+  }
+});
 
 if (gotSingleLock) app.whenReady().then(async () => {
   try {
