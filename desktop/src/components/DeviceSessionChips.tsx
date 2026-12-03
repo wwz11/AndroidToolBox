@@ -75,7 +75,7 @@ export default function DeviceSessionChips({
                   !online
                     ? "设备已断开"
                     : rootedBySn?.[session.sn]
-                      ? `已对 ${session.sn} 执行 adb root（点击可重新执行）`
+                      ? `${session.sn} 当前已处于 Root 状态（点击可重新执行 adb root）`
                       : `对 ${session.sn} 执行 adb root（需要设备支持）`
                 }
                 onClick={(e) => {

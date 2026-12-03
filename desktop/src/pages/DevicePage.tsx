@@ -71,6 +71,14 @@ export default function DevicePage({ pageActive = true }: Props) {
   const [rootBusyBySn, setRootBusyBySn] = useState<Record<string, boolean>>({});
   const [rootedBySn, setRootedBySn] = useState<Record<string, boolean>>({});
   const prevOnlineRef = useRef<Set<string>>(new Set());
+  const onlineSetRef = useRef<Set<string>>(roster.onlineSet);
+  onlineSetRef.current = roster.onlineSet;
+  const rootBusyRef = useRef<Record<string, boolean>>(rootBusyBySn);
+  rootBusyRef.current = rootBusyBySn;
+  /** 已探测或正在探测 root 状态的在线设备 SN；离线/关闭后清除，重连时重新探测 */
+  const rootProbedRef = useRef<Set<string>>(new Set());
+  const rootProbeSeqRef = useRef<Record<string, number>>({});
+  const rootRetryTimersRef = useRef<Record<string, number>>({});
 
   const adbTab = adbTabOf(subTab);
   const adbActive = adbTab != null;
@@ -106,16 +114,91 @@ export default function DevicePage({ pageActive = true }: Props) {
   }, [sessions.sessions]);
 
   useEffect(() => {
+    const timers = rootRetryTimersRef.current;
+    return () => {
+      for (const id of Object.values(timers)) {
+        window.clearTimeout(id);
+      }
+    };
+  }, []);
+
+  function clearRootRetryTimer(sn: string) {
+    const timer = rootRetryTimersRef.current[sn];
+    if (timer != null) {
+      window.clearTimeout(timer);
+      delete rootRetryTimersRef.current[sn];
+    }
+  }
+
+  function probeRootStatus(sn: string, attempt = 0) {
+    if (!sn || !onlineSetRef.current.has(sn) || rootBusyRef.current[sn]) {
+      rootProbedRef.current.delete(sn);
+      return;
+    }
+    const seq = (rootProbeSeqRef.current[sn] || 0) + 1;
+    rootProbeSeqRef.current[sn] = seq;
+    void api
+      .deviceRootStatus(sn)
+      .then((r) => {
+        if (rootProbeSeqRef.current[sn] !== seq) return;
+        if (!onlineSetRef.current.has(sn)) return;
+        const rooted = Boolean(r.rooted);
+        setRootedBySn((cur) => {
+          if (Boolean(cur[sn]) === rooted) return cur;
+          if (rooted) return { ...cur, [sn]: true };
+          const copy = { ...cur };
+          delete copy[sn];
+          return copy;
+        });
+      })
+      .catch(() => {
+        if (rootProbeSeqRef.current[sn] !== seq) return;
+        if (!onlineSetRef.current.has(sn)) {
+          rootProbedRef.current.delete(sn);
+          return;
+        }
+        // 设备刚插拔重连时 adbd 可能尚未完全就绪，短延迟重试
+        if (attempt < 2) {
+          clearRootRetryTimer(sn);
+          rootRetryTimersRef.current[sn] = window.setTimeout(() => {
+            delete rootRetryTimersRef.current[sn];
+            if (rootProbeSeqRef.current[sn] !== seq) return;
+            if (!onlineSetRef.current.has(sn)) {
+              rootProbedRef.current.delete(sn);
+              return;
+            }
+            probeRootStatus(sn, attempt + 1);
+          }, 1200);
+        } else {
+          rootProbedRef.current.delete(sn);
+        }
+      });
+  }
+
+  useEffect(() => {
     const prev = prevOnlineRef.current;
+    const openSns = new Set(
+      sessions.sessions.filter((s) => !s.placeholder).map((s) => s.sn),
+    );
     const dropped = sessions.sessions
       .filter((s) => !s.placeholder && prev.has(s.sn) && !roster.onlineSet.has(s.sn))
       .map((s) => s.sn);
     prevOnlineRef.current = roster.onlineSet;
+
+    // 离线或已关闭会话的设备移除探测标记，下次重连/打开时重新向设备核实真实 root 状态
+    for (const sn of Array.from(rootProbedRef.current)) {
+      if (!roster.onlineSet.has(sn) || !openSns.has(sn)) {
+        rootProbedRef.current.delete(sn);
+        rootProbeSeqRef.current[sn] = (rootProbeSeqRef.current[sn] || 0) + 1;
+        clearRootRetryTimer(sn);
+      }
+    }
+
     setRootedBySn((cur) => {
       let changed = false;
       const next: Record<string, boolean> = {};
       for (const [sn, val] of Object.entries(cur)) {
-        if (val && roster.onlineSet.has(sn)) {
+        if (val && (roster.onlineSet.has(sn) || rootBusyRef.current[sn])) {
           next[sn] = true;
         } else if (val) {
           changed = true;
@@ -123,6 +206,15 @@ export default function DevicePage({ pageActive = true }: Props) {
       }
       return changed ? next : cur;
     });
+
+    // 对已打开且在线、尚未探测的设备自动检测真实 root 状态
+    for (const sn of openSns) {
+      if (!roster.onlineSet.has(sn)) continue;
+      if (rootBusyRef.current[sn] || rootProbedRef.current.has(sn)) continue;
+      rootProbedRef.current.add(sn);
+      probeRootStatus(sn, 0);
+    }
+
     if (!dropped.length) return;
     roster.setStatus(
       dropped.length === 1
@@ -179,10 +271,13 @@ export default function DevicePage({ pageActive = true }: Props) {
 
   async function rootDevice(sn: string) {
     if (!sn || rootBusyBySn[sn]) return;
+    clearRootRetryTimer(sn);
+    rootProbeSeqRef.current[sn] = (rootProbeSeqRef.current[sn] || 0) + 1;
     setRootBusyBySn((prev) => ({ ...prev, [sn]: true }));
     try {
       const r = await api.deviceRoot(sn);
       const msg = (r.message || "").trim() || "adb root 成功";
+      rootProbedRef.current.add(sn);
       setRootedBySn((prev) => ({ ...prev, [sn]: true }));
       toast.push(`${shortSn(sn)} ${msg}`, "ok");
     } catch (e) {

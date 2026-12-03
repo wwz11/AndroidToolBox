@@ -451,6 +451,10 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ command }),
     }),
+  deviceRootStatus: (device: string) =>
+    request<{ device: string; ok: boolean; rooted: boolean }>(
+      `/adb/device/root-status${q({ device })}`,
+    ),
   deviceRoot: (device: string) =>
     request<{ device: string; ok: boolean; message: string }>(
       `/adb/device/root${q({ device })}`,

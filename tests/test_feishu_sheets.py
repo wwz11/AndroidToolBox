@@ -161,6 +161,69 @@ class TestFeishuSheets(unittest.TestCase):
                 "https://seirobotics.feishu.cn/sheets/CJrhsiNbMhKhlytIqfncp7bCnTd",
             )
 
+    def test_find_emmc_log_file_in_flow_subdir_and_sync_uploads_url(self) -> None:
+        import openpyxl
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            flow_dir = base / "logs" / "emmc" / "FLOW99"
+            flow_dir.mkdir(parents=True, exist_ok=True)
+            log_file = flow_dir / "iozone_100M_run1_20261203.log"
+            log_file.write_text("iozone ok\n", encoding="utf-8")
+
+            report_dir = base / "reports" / "FLOW99"
+            report_dir.mkdir(parents=True, exist_ok=True)
+            report_path = report_dir / "eMMC_report.xlsx"
+            wb = openpyxl.Workbook()
+            ws = wb.active
+            ws.title = "导入测试报告"
+            ws.cell(13, 10, "iozone_100M_run1_20261203.log")
+            wb.save(report_path)
+            wb.close()
+
+            with (
+                patch("tools.emmc_test.headless_log._app_base_dir", return_value=base),
+                patch.object(rt, "flow_no_from_report_path", return_value="FLOW99"),
+            ):
+                found = fs._find_emmc_log_file("iozone_100M_run1_20261203.log", report_path)
+                self.assertEqual(found, log_file)
+
+                captured_bodies: list[dict] = []
+
+                def fake_req(method: str, path: str, **kwargs: object) -> dict:
+                    if "values_batch_update" in path:
+                        captured_bodies.append(kwargs.get("body") or {})
+                    return {"code": 0, "data": {}}
+
+                with (
+                    patch.object(fs, "get_tenant_access_token", return_value="t-tok"),
+                    patch.object(fs, "resolve_spreadsheet_token", return_value="shtXYZ"),
+                    patch.object(fs, "get_spreadsheet_sheets", return_value=[{"sheet_id": "s1", "title": "导入测试报告"}]),
+                    patch.object(fs, "_get_parent_folder_token", return_value="fldPARENT"),
+                    patch.object(
+                        fs,
+                        "_upload_file_to_feishu_drive",
+                        return_value={"file_token": "box123", "url": "https://feishu.cn/file/box123", "name": log_file.name},
+                    ) as m_up,
+                    patch.object(fs, "_request_json", side_effect=fake_req),
+                ):
+                    res = fs.sync_report_xlsx_to_feishu(
+                        app_id="aid",
+                        app_secret="sec",
+                        report_path=report_path,
+                        url_or_token="https://seirobotics.feishu.cn/sheets/shtXYZ",
+                    )
+                    self.assertEqual(res["uploaded_logs"], 1)
+                    self.assertEqual(res["log_upload_errors"], [])
+                    self.assertEqual(m_up.call_count, 1)
+                    self.assertEqual(len(captured_bodies), 1)
+                    vr = captured_bodies[0]["valueRanges"][0]
+                    self.assertEqual(vr["range"], "s1!J13:J13")
+                    self.assertEqual(
+                        vr["values"][0][0],
+                        [{"type": "url", "text": "iozone_100M_run1_20261203.log", "link": "https://feishu.cn/file/box123"}],
+                    )
+
 
 if __name__ == "__main__":
     unittest.main()

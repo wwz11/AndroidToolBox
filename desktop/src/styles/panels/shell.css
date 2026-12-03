@@ -635,15 +635,33 @@ button.shell-live-dot:disabled {
   margin: 0;
 }
 
+.shell-preset-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: var(--radius-sm, 6px);
+  padding-right: 6px;
+}
+
+.shell-preset-row:hover,
+.shell-preset-row.active,
+.shell-preset-row.highlighted {
+  background: var(--accent-soft);
+}
+
+.shell-preset-row.highlighted {
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
 .shell-preset-item {
   display: flex;
   flex-direction: column;
   align-items: stretch;
   gap: 2px;
-  width: 100%;
-  max-width: 100%;
+  flex: 1 1 auto;
+  min-width: 0;
   margin: 0;
-  padding: 7px 10px;
+  padding: 7px 8px 7px 10px;
   border: none;
   border-radius: var(--radius-sm, 6px);
   background: transparent;
@@ -652,14 +670,30 @@ button.shell-live-dot:disabled {
   overflow: hidden;
 }
 
-.shell-preset-item:hover,
-.shell-preset-item.active,
-.shell-preset-item.highlighted {
-  background: var(--accent-soft);
+.shell-preset-row-edit {
+  flex: 0 0 auto;
+  padding: 3px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm, 6px);
+  background: var(--surface, #fff);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  opacity: 0.78;
+  transition: opacity 0.12s, color 0.12s, border-color 0.12s, background 0.12s;
 }
 
-.shell-preset-item.highlighted {
-  box-shadow: inset 2px 0 0 var(--accent);
+.shell-preset-row:hover .shell-preset-row-edit,
+.shell-preset-row.highlighted .shell-preset-row-edit,
+.shell-preset-row-edit:hover {
+  opacity: 1;
+}
+
+.shell-preset-row-edit:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--surface, #fff);
 }
 
 .shell-preset-item-label {
@@ -712,6 +746,101 @@ button.shell-live-dot:disabled {
   background: var(--accent-soft);
 }
 
+.modal-card.preset-editor-modal {
+  width: min(860px, 94vw);
+  max-height: min(640px, 86vh);
+}
+
+.preset-editor-modal .modal-body {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.preset-editor-layout {
+  display: grid;
+  grid-template-columns: minmax(250px, 1fr) minmax(320px, 1.2fr);
+  gap: 12px;
+  flex: 1 1 auto;
+  min-height: 360px;
+}
+
+.preset-editor-left {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+}
+
+.preset-editor-left .preset-search-wrap {
+  margin-bottom: 0;
+}
+
+.preset-add-row-btn {
+  width: 100%;
+  padding: 7px 12px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-md, 8px);
+  background: var(--surface-2);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 650;
+  text-align: center;
+  cursor: pointer;
+  transition: border-color 0.12s, background 0.12s;
+}
+
+.preset-add-row-btn:hover,
+.preset-add-row-btn.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.preset-dirty-badge {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--warn, #d97706) 15%, transparent);
+  color: var(--warn, #b45309);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.preset-line-badge {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.preset-form-head-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.preset-modal-foot {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.preset-modal-foot-hint {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.preset-modal-foot-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+
 .preset-modal-title {
   display: flex;
   align-items: center;
@@ -737,11 +866,12 @@ button.shell-live-dot:disabled {
 }
 
 .preset-list {
+  flex: 1 1 auto;
   border: 1px solid var(--border);
   border-radius: var(--radius-lg, 12px);
   overflow: auto;
-  max-height: 240px;
-  min-height: 140px;
+  min-height: 220px;
+  max-height: 440px;
   background: var(--surface-2);
 }
 
@@ -752,30 +882,67 @@ button.shell-live-dot:disabled {
   font-size: 13px;
 }
 
+.preset-item-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-bottom: 1px solid var(--border);
+  padding-right: 10px;
+}
+
+.preset-item-row:last-child {
+  border-bottom: 0;
+}
+
+.preset-item-row:hover {
+  background: rgba(0, 0, 0, 0.03);
+}
+
+.preset-item-row.active {
+  background: var(--accent-soft);
+}
+
 .preset-item {
   display: flex;
   align-items: flex-start;
   gap: 10px;
-  width: 100%;
+  flex: 1 1 auto;
+  min-width: 0;
   text-align: left;
   border: 0;
-  border-bottom: 1px solid var(--border);
   background: transparent;
-  padding: 10px 12px;
+  padding: 10px 4px 10px 12px;
   cursor: pointer;
   color: inherit;
 }
 
-.preset-item:last-child {
-  border-bottom: 0;
+.preset-item-row.active .preset-item-idx {
+  background: var(--accent);
+  color: #fff;
 }
 
-.preset-item:hover {
-  background: rgba(0, 0, 0, 0.03);
+.preset-item-edit-btn {
+  flex: 0 0 auto;
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm, 6px);
+  background: var(--surface, #fff);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.12s, color 0.12s, background 0.12s;
 }
 
-.preset-item.active {
-  background: var(--accent-soft);
+.preset-item-edit-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.preset-item-edit-btn.active {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #fff;
 }
 
 .preset-item-idx {
@@ -831,6 +998,7 @@ button.shell-live-dot:disabled {
   flex-direction: column;
   gap: 10px;
   padding: 12px;
+  min-height: 0;
   border: 1px solid var(--border);
   border-radius: var(--radius-lg, 12px);
   background: var(--surface-2);
@@ -857,9 +1025,10 @@ button.shell-live-dot:disabled {
 }
 
 .preset-cmd-area {
-  min-height: 110px;
+  min-height: 170px;
+  flex: 1 1 auto;
   resize: vertical;
-  line-height: 1.4;
+  line-height: 1.45;
   font-family: var(--mono);
   font-size: 12px;
 }
@@ -890,6 +1059,26 @@ button.shell-live-dot:disabled {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+}
+
+@media (max-width: 720px) {
+  .preset-editor-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .preset-list {
+    max-height: 220px;
+    min-height: 140px;
+  }
+
+  .preset-modal-foot {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .preset-modal-foot-btns {
+    justify-content: flex-end;
+  }
 }
 
 @media (max-width: 560px) {

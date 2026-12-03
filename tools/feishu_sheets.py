@@ -715,6 +715,39 @@ def _write_feishu_cell_image(
     )
 
 
+def _find_emmc_log_file(fname: str, report_path: Path) -> Path | None:
+    """按流程号目录、常规 logs 目录及递归兜底查找本地 eMMC/Iozone 日志文件。"""
+    from tools.emmc_test import report_template as rt
+    from tools.emmc_test.headless_log import emmc_logs_dir
+
+    clean = (fname or "").strip()
+    if not clean or any(sep in clean for sep in ("/", "\\")):
+        p = Path(clean)
+        return p if p.is_file() else None
+
+    flow_no = rt.flow_no_from_report_path(report_path)
+    candidates: list[Path] = []
+    if flow_no:
+        candidates.append(emmc_logs_dir(flow_no) / clean)
+    base_emmc_logs = emmc_logs_dir()
+    candidates.extend(
+        [
+            base_emmc_logs / clean,
+            report_path.parent / "logs" / clean,
+            report_path.parent.parent / "logs" / clean,
+        ]
+    )
+    for cand in candidates:
+        if cand.is_file():
+            return cand
+
+    if base_emmc_logs.is_dir():
+        for match in base_emmc_logs.rglob(clean):
+            if match.is_file():
+                return match
+    return None
+
+
 def sync_report_xlsx_to_feishu(
     *,
     app_id: str,
@@ -734,9 +767,13 @@ def sync_report_xlsx_to_feishu(
     if not online_sheets:
         raise RuntimeError("在线飞书表格未包含任何工作表")
 
-    folder_token = _get_parent_folder_token(token, sheet_token, "sheet", app_id=app_id)
-    logs_dir = report_path.parent.parent / "logs"
+    kind, _raw_tok = parse_feishu_doc_url(url_or_token)
+    folder_token = _get_parent_folder_token(
+        token, sheet_token, "sheet", is_wiki=(kind == "wiki"), app_id=app_id
+    )
+    root_folder_token = ""
     uploaded_logs: dict[str, str] = {}
+    log_upload_errors: list[str] = []
 
     wb = rt._load_workbook(report_path)
     value_ranges: list[dict[str, Any]] = []
@@ -765,26 +802,37 @@ def sync_report_xlsx_to_feishu(
                     cell_val: Any = v
                     # Iozone J 列（第 10 列）：若有对应本地日志文件则逐个上传飞书并写入可点击附件链接
                     if 13 <= r <= 24 and c == 10 and isinstance(v, str) and v.strip() and v.strip() != "N/A":
-                        from tools.emmc_test.headless_log import emmc_logs_dir
-
                         lines = [
                             ln.strip()
                             for ln in v.splitlines()
                             if ln.strip() and ln.strip() != "N/A"
                         ]
                         link_segments: list[dict[str, Any]] = []
-                        fallback_logs_dir = emmc_logs_dir()
                         for idx_ln, fname in enumerate(lines):
-                            if fname not in uploaded_logs and folder_token:
-                                cand = logs_dir / fname
-                                if not cand.is_file():
-                                    cand = fallback_logs_dir / fname
-                                if cand.is_file():
-                                    try:
-                                        up = _upload_file_to_feishu_drive(token, cand, folder_token)
-                                        uploaded_logs[fname] = up["url"]
-                                    except Exception:
-                                        uploaded_logs[fname] = ""
+                            if fname not in uploaded_logs:
+                                cand = _find_emmc_log_file(fname, report_path)
+                                if cand is not None:
+                                    uploaded_url = ""
+                                    if folder_token:
+                                        try:
+                                            up = _upload_file_to_feishu_drive(token, cand, folder_token)
+                                            uploaded_url = up["url"]
+                                        except Exception as exc1:
+                                            if not root_folder_token:
+                                                root_folder_token = _get_parent_folder_token(
+                                                    token, sheet_token, "sheet", is_wiki=True, app_id=app_id
+                                                )
+                                            if root_folder_token and root_folder_token != folder_token:
+                                                try:
+                                                    up = _upload_file_to_feishu_drive(token, cand, root_folder_token)
+                                                    uploaded_url = up["url"]
+                                                except Exception as exc2:
+                                                    log_upload_errors.append(f"{fname}: {exc2}")
+                                            else:
+                                                log_upload_errors.append(f"{fname}: {exc1}")
+                                    uploaded_logs[fname] = uploaded_url
+                                else:
+                                    uploaded_logs[fname] = ""
                             if idx_ln > 0:
                                 link_segments.append({"type": "text", "text": "\n"})
                             if uploaded_logs.get(fname):
@@ -831,6 +879,7 @@ def sync_report_xlsx_to_feishu(
         "spreadsheet_token": sheet_token,
         "updated_cells": len(value_ranges),
         "uploaded_logs": sum(1 for u in uploaded_logs.values() if u),
+        "log_upload_errors": log_upload_errors,
         "url": f"https://feishu.cn/sheets/{sheet_token}",
     }
 

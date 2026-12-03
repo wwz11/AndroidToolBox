@@ -27,6 +27,7 @@ type ApkJob = {
   size: number;
   status: ApkJobStatus;
   message?: string;
+  rawMessage?: string;
   analysis?: ApkAnalyzeView;
 };
 
@@ -154,6 +155,121 @@ function collectApkFiles(list: FileList | File[] | null | undefined): File[] {
   return Array.from(list).filter((f) => f.name.toLowerCase().endsWith(".apk"));
 }
 
+function readAllDirectoryEntries(reader: FileSystemDirectoryReader): Promise<FileSystemEntry[]> {
+  return new Promise((resolve, reject) => {
+    const all: FileSystemEntry[] = [];
+    const readNext = () => {
+      reader.readEntries(
+        (batch) => {
+          if (!batch.length) {
+            resolve(all);
+            return;
+          }
+          all.push(...batch);
+          readNext();
+        },
+        (err) => reject(err),
+      );
+    };
+    readNext();
+  });
+}
+
+async function collectFilesFromEntry(entry: FileSystemEntry): Promise<File[]> {
+  if (entry.isFile) {
+    const fileEntry = entry as FileSystemFileEntry;
+    return new Promise((resolve) => {
+      fileEntry.file(
+        (f) => resolve(f.name.toLowerCase().endsWith(".apk") ? [f] : []),
+        () => resolve([]),
+      );
+    });
+  }
+  if (entry.isDirectory) {
+    const dirEntry = entry as FileSystemDirectoryEntry;
+    try {
+      const entries = await readAllDirectoryEntries(dirEntry.createReader());
+      const nested = await Promise.all(entries.map((child) => collectFilesFromEntry(child)));
+      return nested.flat();
+    } catch {
+      return [];
+    }
+  }
+  return [];
+}
+
+function snapshotDropEntries(dt: DataTransfer): {
+  entries: FileSystemEntry[];
+  fallbackFiles: File[];
+} {
+  const fallbackFiles = Array.from(dt.files || []);
+  const entries: FileSystemEntry[] = [];
+  if (dt.items) {
+    for (const item of Array.from(dt.items)) {
+      if (item.kind !== "file") continue;
+      const getEntry = (
+        item as DataTransferItem & { webkitGetAsEntry?: () => FileSystemEntry | null }
+      ).webkitGetAsEntry;
+      const entry = typeof getEntry === "function" ? getEntry.call(item) : null;
+      if (entry) entries.push(entry);
+    }
+  }
+  return { entries, fallbackFiles };
+}
+
+async function resolveDroppedApkFiles(snapshot: {
+  entries: FileSystemEntry[];
+  fallbackFiles: File[];
+}): Promise<File[]> {
+  if (snapshot.entries.length > 0) {
+    const collected = await Promise.all(
+      snapshot.entries.map((entry) => collectFilesFromEntry(entry)),
+    );
+    return collected.flat();
+  }
+  return collectApkFiles(snapshot.fallbackFiles);
+}
+
+const APK_INSTALL_ERROR_HINTS: Array<[RegExp, string]> = [
+  [/INSTALL_FAILED_VERSION_DOWNGRADE/i, "版本低于已装应用，请勾选「降级 (-d)」后重试"],
+  [
+    /INSTALL_FAILED_UPDATE_INCOMPATIBLE|INSTALL_PARSE_FAILED_INCONSISTENT_CERTIFICATES/i,
+    "签名与已装应用不一致，需先卸载旧版再安装",
+  ],
+  [/INSTALL_FAILED_ALREADY_EXISTS/i, "应用已存在，请勾选「覆盖 (-r)」后重试"],
+  [/INSTALL_FAILED_INSUFFICIENT_STORAGE/i, "设备存储空间不足"],
+  [/INSTALL_FAILED_NO_MATCHING_ABIS/i, "CPU/ABI 架构不兼容（如设备不支持该 APK 的原生库）"],
+  [/INSTALL_FAILED_TEST_ONLY/i, "测试版 APK（testOnly），设备默认禁止常规安装"],
+  [/INSTALL_FAILED_OLDER_SDK|INSTALL_FAILED_NEWER_SDK/i, "Android 系统版本（SDK）不兼容"],
+  [/INSTALL_FAILED_USER_RESTRICTED/i, "设备端拒绝了安装请求（请在电视上允许安装）"],
+  [/INSTALL_FAILED_VERIFICATION_FAILURE/i, "系统安装包校验未通过"],
+  [/INSTALL_FAILED_SHARED_USER_INCOMPATIBLE/i, "共享 UID 签名不兼容"],
+  [/INSTALL_PARSE_FAILED_NO_CERTIFICATES/i, "APK 未签名或签名损坏"],
+  [/INSTALL_PARSE_FAILED_NOT_APK|INSTALL_FAILED_INVALID_APK/i, "APK 文件损坏或格式无效"],
+  [/device offline|no devices\/emulators found/i, "设备已断开或离线"],
+];
+
+function formatApkInstallError(raw: string): string {
+  const cleaned = raw.trim();
+  if (!cleaned) return "安装失败（无详细输出）";
+  const failureMatch = cleaned.match(/Failure\s*\[([^\]]+)\](?:\s*:\s*(.*))?/i);
+  const code = failureMatch?.[1]?.trim() || "";
+  for (const [pattern, hint] of APK_INSTALL_ERROR_HINTS) {
+    if (pattern.test(cleaned)) {
+      return code ? `${hint} (${code})` : hint;
+    }
+  }
+  if (failureMatch) {
+    const extra = failureMatch[2]?.trim();
+    return extra ? `${code}: ${extra}` : code;
+  }
+  const lines = cleaned
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  return lines.slice(-2).join(" · ") || cleaned;
+}
+
 export default function AppsPanel({
   deviceSn,
   snOk,
@@ -206,10 +322,12 @@ export default function AppsPanel({
   const [apkResultIdx, setApkResultIdx] = useState(0);
   const [pkgMenu, setPkgMenu] = useState<{ x: number; y: number; pkg: string } | null>(null);
   const pkgCacheKey = useRef("");
+  const pkgListReq = useRef(0);
   const apkIdSeq = useRef(0);
   const pendingLocatePkgRef = useRef("");
   const lastCheckedIdxRef = useRef(-1);
   const pkgListRef = useRef<HTMLDivElement | null>(null);
+  const pkgSearchRef = useRef<HTMLInputElement | null>(null);
 
   const filteredPkgs = useMemo(
     () => filterPackagesFuzzy(packages, pkgFilter),
@@ -231,9 +349,11 @@ export default function AppsPanel({
     };
     window.addEventListener("click", close);
     window.addEventListener("keydown", onKey);
+    window.addEventListener("scroll", close, true);
     return () => {
       window.removeEventListener("click", close);
       window.removeEventListener("keydown", onKey);
+      window.removeEventListener("scroll", close, true);
     };
   }, [pkgMenu]);
 
@@ -286,7 +406,9 @@ export default function AppsPanel({
     if (!snOk) return;
     const key = `${deviceSn}:${pkgScope}`;
     if (!force && pkgCacheKey.current === key && packages.length) return;
+    const req = ++pkgListReq.current;
     const r = await api.packages(deviceSn, "", pkgScope);
+    if (req !== pkgListReq.current) return;
     setPackages(r.packages);
     pkgCacheKey.current = key;
     const locateTarget = pendingLocatePkgRef.current;
@@ -438,9 +560,11 @@ export default function AppsPanel({
     setApkResultOpen(true);
   }
 
-  async function runApkQueue() {
+  async function runApkQueue(targetJobs?: ApkJob[]) {
     if (!snOk || apkInstalling) return;
-    const pending = apkQueue.filter((j) => j.status === "queued" || j.status === "fail");
+    const pending = targetJobs?.length
+      ? targetJobs.filter((j) => j.status !== "installing")
+      : apkQueue.filter((j) => j.status === "queued" || j.status === "fail");
     if (!pending.length) {
       onStatus("队列为空，请先添加 APK");
       return;
@@ -453,7 +577,9 @@ export default function AppsPanel({
         const job = pending[i];
         setApkQueue((prev) =>
           prev.map((j) =>
-            j.id === job.id ? { ...j, status: "installing", message: undefined } : j,
+            j.id === job.id
+              ? { ...j, status: "installing", message: undefined, rawMessage: undefined }
+              : j,
           ),
         );
         onStatus(`安装中 ${i + 1}/${pending.length}：${job.name}`);
@@ -464,6 +590,7 @@ export default function AppsPanel({
             grantPermissions: installGrant,
           });
           onAppend(`[install] ${job.name}\n${r.output}`);
+          const rawOut = (r.output || "").trim();
           if (r.ok) ok += 1;
           setApkQueue((prev) =>
             prev.map((j) =>
@@ -471,7 +598,10 @@ export default function AppsPanel({
                 ? {
                     ...j,
                     status: r.ok ? "ok" : "fail",
-                    message: (r.output || "").trim().split("\n").slice(-2).join(" "),
+                    message: r.ok
+                      ? rawOut.split(/\r?\n/).slice(-1)[0] || "Success"
+                      : formatApkInstallError(rawOut),
+                    rawMessage: rawOut,
                   }
                 : j,
             ),
@@ -481,12 +611,23 @@ export default function AppsPanel({
           onAppend(`[install] ${job.name}\n${msg}`);
           setApkQueue((prev) =>
             prev.map((j) =>
-              j.id === job.id ? { ...j, status: "fail", message: msg } : j,
+              j.id === job.id
+                ? {
+                    ...j,
+                    status: "fail",
+                    message: formatApkInstallError(msg),
+                    rawMessage: msg,
+                  }
+                : j,
             ),
           );
         }
       }
-      onStatus(`安装完成 ${ok}/${pending.length}`);
+      const summary = `安装完成 ${ok}/${pending.length}`;
+      onStatus(summary);
+      if (ok < pending.length) {
+        toast.push(`安装完成：${ok} 成功，${pending.length - ok} 失败（可在队列中查看原因）`, "warn");
+      }
       if (ok) await loadPackages(true);
     } finally {
       setApkInstalling(false);
@@ -509,7 +650,6 @@ export default function AppsPanel({
     }
     const req = ++pkgInfoReq.current;
     const pkg = pkgSelected;
-    setPkgInfo(null);
     setPkgInfoErr("");
     setPkgInfoBusy(true);
     void api
@@ -818,6 +958,80 @@ export default function AppsPanel({
     );
   }
 
+  async function confirmAndClearData(pkg: string) {
+    if (!pkg || !snOk) return;
+    const ok = await dialog.confirm({
+      title: "清空应用数据",
+      message:
+        "将清除该应用的用户数据与缓存（等同 pm clear），应用本身不会被卸载。",
+      detail: pkg,
+      note: "此操作不可恢复，请确认后再继续。",
+      confirmLabel: "清空数据",
+      cancelLabel: "再想想",
+      danger: true,
+    });
+    if (!ok) return;
+    await wrap(`清空数据 ${pkg}…`, async () => {
+      const r = await api.clearPackageData(deviceSn, pkg);
+      onAppend(`[pm clear] ${pkg}\n${r.output}`);
+      onStatus(r.ok ? "已清空数据" : "清空失败");
+      toast.push(r.ok ? `已清空 ${pkg} 数据` : "清空数据失败", r.ok ? "ok" : "err");
+    });
+  }
+
+  async function confirmAndUninstall(pkg: string) {
+    if (!pkg || !snOk) return;
+    const ok = await dialog.confirm({
+      title: "卸载应用",
+      message: keepData
+        ? "将卸载该应用，并保留其数据与缓存（-k）。"
+        : "将从设备卸载该应用及其数据。",
+      detail: pkg,
+      note: keepData
+        ? "应用会被移除，但用户数据会保留。"
+        : "此操作不可恢复，应用与数据都会被删除。",
+      confirmLabel: "卸载",
+      cancelLabel: "再想想",
+      danger: true,
+    });
+    if (!ok) return;
+    await wrap(`卸载 ${pkg}…`, async () => {
+      const r = await api.uninstall(deviceSn, pkg, keepData);
+      onAppend(`[uninstall] ${pkg}\n${r.output}`);
+      onStatus(r.ok ? "卸载完成" : "卸载失败");
+      toast.push(r.ok ? `已卸载 ${pkg}` : "卸载失败", r.ok ? "ok" : "err");
+      if (r.ok) {
+        setPackages((prev) => prev.filter((x) => x !== pkg));
+        setCheckedPkgs((prev) => prev.filter((x) => x !== pkg));
+      }
+    });
+  }
+
+  const allFilteredChecked = useMemo(
+    () =>
+      filteredPkgs.length > 0 &&
+      filteredPkgs.every((pkg) => checkedSet.has(pkg)),
+    [filteredPkgs, checkedSet],
+  );
+  const someFilteredChecked = useMemo(
+    () =>
+      !allFilteredChecked && filteredPkgs.some((pkg) => checkedSet.has(pkg)),
+    [allFilteredChecked, filteredPkgs, checkedSet],
+  );
+
+  function toggleAllFiltered() {
+    if (!filteredPkgs.length) return;
+    setCheckedPkgs((prev) => {
+      const next = new Set(prev);
+      if (allFilteredChecked) {
+        for (const p of filteredPkgs) next.delete(p);
+      } else {
+        for (const p of filteredPkgs) next.add(p);
+      }
+      return Array.from(next);
+    });
+  }
+
   return (
     <>
       <div className="apps-panel">
@@ -846,7 +1060,10 @@ export default function AppsPanel({
             e.stopPropagation();
             setApkDragOver(false);
             if (apkInstalling) return;
-            enqueueApks(collectApkFiles(e.dataTransfer.files));
+            const snapshot = snapshotDropEntries(e.dataTransfer);
+            void resolveDroppedApkFiles(snapshot).then((files) => {
+              enqueueApks(files);
+            });
           }}
         >
           <div className="apk-install-head">
@@ -904,12 +1121,12 @@ export default function AppsPanel({
             <>
               <div className="apk-drop-hint">
                 {apkDragOver
-                  ? "松开加入列表（可安装 / 分析）"
-                  : "将 .apk 拖到此处（安装与分析共用）"}
+                  ? "松开加入列表（支持文件或文件夹内的 .apk）"
+                  : "将 .apk 文件或文件夹拖到此处（安装与分析共用）"}
               </div>
 
           <div className="apk-install-bar">
-            <label className="btn file-btn">
+            <label className={`btn btn-sm file-btn${apkInstalling ? " disabled" : ""}`}>
               添加 APK
               <input
                 type="file"
@@ -924,7 +1141,7 @@ export default function AppsPanel({
                 }}
               />
             </label>
-            <label className="btn file-btn">
+            <label className={`btn btn-sm file-btn${apkInstalling ? " disabled" : ""}`}>
               添加文件夹
               <input
                 type="file"
@@ -942,28 +1159,31 @@ export default function AppsPanel({
               />
             </label>
             <Button
+              size="sm"
               disabled={!apkQueue.length || apkInstalling}
+              title="清空待处理与已完成的队列"
               onClick={() =>
                 setApkQueue((prev) => prev.filter((j) => j.status === "installing"))
               }
             >
-              清空
+              清空队列
             </Button>
             <Button
+              size="sm"
               disabled={
                 apkInstalling ||
-                !apkQueue.some((j) => j.status === "ok" || j.status === "fail")
+                !apkQueue.some((j) => j.status === "ok")
               }
+              title="仅移除安装成功的条目，保留待安装与失败的 APK"
               onClick={() =>
-                setApkQueue((prev) =>
-                  prev.filter((j) => j.status === "queued" || j.status === "installing"),
-                )
+                setApkQueue((prev) => prev.filter((j) => j.status !== "ok"))
               }
             >
-              清完成
+              移除成功
             </Button>
             <span className="grow" />
             <Button
+              size="sm"
               disabled={
                 busy ||
                 apkInstalling ||
@@ -972,9 +1192,10 @@ export default function AppsPanel({
               title="分析列表中的全部 APK"
               onClick={() => void analyzeApkQueue()}
             >
-              分析
+              批量分析
             </Button>
             <Button
+              size="sm"
               variant="primary"
               loading={apkInstalling}
               disabled={
@@ -1007,10 +1228,29 @@ export default function AppsPanel({
                     </span>
                     <span className="apk-job-meta">
                       {formatBytes(j.size)}
-                      {j.message ? ` · ${j.message}` : ""}
+                      {j.status !== "fail" && j.message ? ` · ${j.message}` : ""}
                     </span>
+                    {j.status === "fail" && j.message ? (
+                      <span
+                        className="apk-job-error"
+                        title={j.rawMessage || j.message}
+                      >
+                        失败原因：{j.message}
+                      </span>
+                    ) : null}
                   </div>
                   <div className="apk-job-actions">
+                    {j.status === "fail" ? (
+                      <button
+                        type="button"
+                        className="btn ghost apk-job-retry"
+                        disabled={!snOk || busy || apkInstalling}
+                        title="重新安装此 APK"
+                        onClick={() => void runApkQueue([j])}
+                      >
+                        重试
+                      </button>
+                    ) : null}
                     {j.analysis ? (
                       <button
                         type="button"
@@ -1077,11 +1317,18 @@ export default function AppsPanel({
           </div>
           <div className="apps-search-wrap">
             <input
+              ref={pkgSearchRef}
               className="field mono apps-search-input"
-              placeholder="模糊搜索包名…"
+              placeholder="模糊搜索包名（Esc 清空）…"
               value={pkgFilter}
               disabled={!snOk || busy}
               onChange={(e) => setPkgFilter(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape" && pkgFilter) {
+                  e.preventDefault();
+                  setPkgFilter("");
+                }
+              }}
               aria-label="模糊搜索包名"
             />
             {pkgFilter ? (
@@ -1090,7 +1337,10 @@ export default function AppsPanel({
                 className="apps-search-clear"
                 title="清空搜索"
                 aria-label="清空搜索"
-                onClick={() => setPkgFilter("")}
+                onClick={() => {
+                  setPkgFilter("");
+                  pkgSearchRef.current?.focus();
+                }}
               >
                 ×
               </button>
@@ -1101,6 +1351,7 @@ export default function AppsPanel({
             {filteredPkgs.length !== packages.length ? ` / ${packages.length}` : ""}
           </span>
           <Button
+            size="sm"
             disabled={!snOk || busy}
             title="定位电视当前前台运行的应用"
             onClick={() => void locateForegroundApp()}
@@ -1108,6 +1359,7 @@ export default function AppsPanel({
             定位当前
           </Button>
           <Button
+            size="sm"
             disabled={!snOk || busy}
             onClick={() => void refreshPackages(true)}
           >
@@ -1183,33 +1435,64 @@ export default function AppsPanel({
         ) : null}
 
         <div className="apps-body">
-          <div className="apps-list" ref={pkgListRef} role="listbox" aria-label="应用包名">
-            {!snOk ? (
-              <EmptyState
-                className="apps-empty"
-                title="打开设备标签后可管理应用"
-              />
-            ) : !packages.length && !busy ? (
-              <EmptyState
-                className="apps-empty"
-                title="暂无包名"
-                description="点「刷新」从设备加载已安装应用"
-                action={
-                  <Button
-                    variant="primary"
-                    disabled={!snOk || busy}
-                    onClick={() => void refreshPackages(true)}
-                  >
-                    刷新
-                  </Button>
-                }
-              />
-            ) : !filteredPkgs.length ? (
-              <EmptyState
-                className="apps-empty"
-                title={`没有匹配「${pkgFilter.trim()}」的包`}
-              />
-            ) : (
+          <div className="apps-list-col">
+            <div className="apps-list-head">
+              <label className="check apps-list-check-all">
+                <input
+                  type="checkbox"
+                  checked={allFilteredChecked}
+                  ref={(el) => {
+                    if (el) el.indeterminate = someFilteredChecked;
+                  }}
+                  disabled={!snOk || busy || !filteredPkgs.length}
+                  onChange={toggleAllFiltered}
+                />
+                <span>
+                  {allFilteredChecked && filteredPkgs.length > 0
+                    ? "取消全选"
+                    : "全选当前"}
+                </span>
+              </label>
+              <span className="apps-list-head-hint">
+                双击启动 · 右键菜单 · Shift 连选
+              </span>
+            </div>
+            <div className="apps-list" ref={pkgListRef} role="listbox" aria-label="应用包名">
+              {!snOk ? (
+                <EmptyState
+                  className="apps-empty"
+                  title="打开设备标签后可管理应用"
+                />
+              ) : !packages.length && busy ? (
+                <EmptyState
+                  className="apps-empty"
+                  title="正在获取应用列表…"
+                  description="请稍候，正在读取设备已安装应用"
+                />
+              ) : !packages.length ? (
+                <EmptyState
+                  className="apps-empty"
+                  title="暂无包名"
+                  description="点「刷新」从设备加载已安装应用"
+                  action={
+                    <Button
+                      variant="primary"
+                      disabled={!snOk || busy}
+                      onClick={() => void refreshPackages(true)}
+                    >
+                      刷新
+                    </Button>
+                  }
+                />
+              ) : !filteredPkgs.length ? (
+                <EmptyState
+                  className="apps-empty"
+                  title={`没有匹配「${pkgFilter.trim()}」的包`}
+                  action={
+                    <Button onClick={() => setPkgFilter("")}>清空搜索</Button>
+                  }
+                />
+              ) : (
               filteredPkgs.map((p, idx) => {
                 const isChecked = checkedSet.has(p);
                 return (
@@ -1288,6 +1571,7 @@ export default function AppsPanel({
                 );
               })
             )}
+            </div>
           </div>
 
           <div className="apps-actions">
@@ -1393,192 +1677,154 @@ export default function AppsPanel({
               </div>
             )}
 
-            <div className="apps-action-grid">
-              <Button
-                variant="primary"
-                disabled={!snOk || busy || !pkgSelected}
-                title="双击列表项也可启动"
-                onClick={() =>
-                  void wrap(`启动 ${pkgSelected}…`, async () => {
-                    const r = await api.launchPackage(deviceSn, pkgSelected);
-                    onAppend(`[launch] ${pkgSelected}\n${r.output}`);
-                    onStatus(r.ok ? "已尝试启动" : "启动失败");
-                  })
-                }
-              >
-                启动
-              </Button>
-              <Button
-                disabled={!snOk || busy || !pkgSelected}
-                title="先强制停止再重新启动"
-                onClick={() =>
-                  void wrap(`重启 ${pkgSelected}…`, async () => {
-                    const r = await api.restartPackage(deviceSn, pkgSelected);
-                    onAppend(`[restart] ${pkgSelected}\n${r.output}`);
-                    onStatus(r.ok ? "已重启应用" : "重启失败");
-                  })
-                }
-              >
-                重启
-              </Button>
-              <Button
-                disabled={!snOk || busy || !pkgSelected}
-                onClick={() =>
-                  void wrap(`强制停止 ${pkgSelected}…`, async () => {
-                    const r = await api.forceStopPackage(deviceSn, pkgSelected);
-                    onAppend(`[force-stop] ${pkgSelected}\n${r.output}`);
-                    onStatus(r.ok ? "已强制停止" : "停止失败");
-                  })
-                }
-              >
-                强停
-              </Button>
-              <Button
-                disabled={!snOk || busy || !pkgSelected}
-                onClick={() => {
-                  void dialog
-                    .confirm({
-                      title: "清空应用数据",
-                      message:
-                        "将清除该应用的用户数据与缓存（等同 pm clear），应用本身不会被卸载。",
-                      detail: pkgSelected,
-                      note: "此操作不可恢复，请确认后再继续。",
-                      confirmLabel: "清空数据",
-                      cancelLabel: "再想想",
-                      danger: true,
+            <div className="apps-action-sections">
+              <div className="apps-action-row-3">
+                <Button
+                  variant="primary"
+                  disabled={!snOk || busy || !pkgSelected}
+                  title="双击列表项也可启动"
+                  onClick={() =>
+                    void wrap(`启动 ${pkgSelected}…`, async () => {
+                      const r = await api.launchPackage(deviceSn, pkgSelected);
+                      onAppend(`[launch] ${pkgSelected}\n${r.output}`);
+                      onStatus(r.ok ? "已尝试启动" : "启动失败");
                     })
-                    .then((ok) => {
-                      if (!ok) return;
-                      void wrap(`清空数据 ${pkgSelected}…`, async () => {
-                        const r = await api.clearPackageData(
-                          deviceSn,
-                          pkgSelected,
-                        );
-                        onAppend(`[pm clear] ${pkgSelected}\n${r.output}`);
-                        onStatus(r.ok ? "已清空数据" : "清空失败");
-                      });
-                    });
-                }}
-              >
-                清数据
-              </Button>
-              <Button
-                disabled={!snOk || busy || !pkgSelected}
-                title={
-                  pkgInfo && !pkgInfo.enabled
-                    ? "重新启用该应用 (pm enable)"
-                    : "停用该应用 (pm disable-user)"
-                }
-                onClick={() =>
-                  void togglePackageEnabled(pkgSelected, pkgInfo ? !pkgInfo.enabled : false)
-                }
-              >
-                {pkgInfo && !pkgInfo.enabled ? "启用" : "停用"}
-              </Button>
-              <Button
-                disabled={!snOk || busy || !pkgSelected}
-                title="从设备导出该应用的 APK 文件到电脑"
-                onClick={() => void exportPackages([pkgSelected])}
-              >
-                导出 APK
-              </Button>
-              <Button
-                disabled={!snOk || busy || !pkgSelected}
-                title="查看并开关该应用的运行时权限"
-                onClick={() => {
-                  setPermQuery("");
-                  setPermOpen(true);
-                }}
-              >
-                {pkgInfo
-                  ? `权限 (${pkgInfo.runtime_granted.length}/${pkgInfo.runtime_granted.length + pkgInfo.runtime_denied.length})`
-                  : "权限管理"}
-              </Button>
-              <Button
-                disabled={!snOk || busy || !pkgSelected}
-                title="复制包名、版本、SDK"
-                onClick={() => {
-                  if (!pkgSelected) return;
-                  const lines = [`包名: ${pkgSelected}`];
-                  if (pkgInfo?.version_name || pkgInfo?.version_code) {
-                    const ver = [
-                      pkgInfo.version_name || "",
-                      pkgInfo.version_code
-                        ? `(${pkgInfo.version_code})`
+                  }
+                >
+                  启动
+                </Button>
+                <Button
+                  disabled={!snOk || busy || !pkgSelected}
+                  title="先强制停止再重新启动"
+                  onClick={() =>
+                    void wrap(`重启 ${pkgSelected}…`, async () => {
+                      const r = await api.restartPackage(deviceSn, pkgSelected);
+                      onAppend(`[restart] ${pkgSelected}\n${r.output}`);
+                      onStatus(r.ok ? "已重启应用" : "重启失败");
+                    })
+                  }
+                >
+                  重启
+                </Button>
+                <Button
+                  className="apps-btn-warn"
+                  disabled={!snOk || busy || !pkgSelected}
+                  onClick={() =>
+                    void wrap(`强制停止 ${pkgSelected}…`, async () => {
+                      const r = await api.forceStopPackage(deviceSn, pkgSelected);
+                      onAppend(`[force-stop] ${pkgSelected}\n${r.output}`);
+                      onStatus(r.ok ? "已强制停止" : "停止失败");
+                    })
+                  }
+                >
+                  强停
+                </Button>
+              </div>
+              <div className="apps-action-grid">
+                <Button
+                  disabled={!snOk || busy || !pkgSelected}
+                  title="查看并开关该应用的运行时权限"
+                  onClick={() => {
+                    setPermQuery("");
+                    setPermOpen(true);
+                  }}
+                >
+                  {pkgInfo
+                    ? `权限 (${pkgInfo.runtime_granted.length}/${pkgInfo.runtime_granted.length + pkgInfo.runtime_denied.length})`
+                    : "权限管理"}
+                </Button>
+                <Button
+                  disabled={!snOk || busy || !pkgSelected}
+                  title="从设备导出该应用的 APK 文件到电脑"
+                  onClick={() => void exportPackages([pkgSelected])}
+                >
+                  导出 APK
+                </Button>
+                <Button
+                  disabled={!snOk || busy || !pkgSelected}
+                  title="复制包名、版本、SDK 与路径"
+                  onClick={() => {
+                    if (!pkgSelected) return;
+                    const lines = [`包名: ${pkgSelected}`];
+                    if (pkgInfo?.version_name || pkgInfo?.version_code) {
+                      const ver = [
+                        pkgInfo.version_name || "",
+                        pkgInfo.version_code
+                          ? `(${pkgInfo.version_code})`
+                          : "",
+                      ]
+                        .filter(Boolean)
+                        .join(" ");
+                      lines.push(`版本: ${ver}`);
+                    }
+                    const sdk = [
+                      pkgInfo?.min_sdk ? `min ${pkgInfo.min_sdk}` : "",
+                      pkgInfo?.target_sdk
+                        ? `target ${pkgInfo.target_sdk}`
                         : "",
                     ]
                       .filter(Boolean)
-                      .join(" ");
-                    lines.push(`版本: ${ver}`);
+                      .join(" · ");
+                    if (sdk) lines.push(`SDK: ${sdk}`);
+                    if (pkgInfo?.path) lines.push(`路径: ${pkgInfo.path}`);
+                    copyText(lines.join("\n"), "应用信息");
+                  }}
+                >
+                  复制信息
+                </Button>
+                <Button
+                  className={
+                    pkgInfo && !pkgInfo.enabled
+                      ? "apps-btn-enable"
+                      : "apps-btn-warn"
                   }
-                  const sdk = [
-                    pkgInfo?.min_sdk ? `min ${pkgInfo.min_sdk}` : "",
-                    pkgInfo?.target_sdk
-                      ? `target ${pkgInfo.target_sdk}`
-                      : "",
-                  ]
-                    .filter(Boolean)
-                    .join(" · ");
-                  if (sdk) lines.push(`SDK: ${sdk}`);
-                  const text = lines.join("\n");
-                  void navigator.clipboard.writeText(text).then(
-                    () => onStatus("已复制包名 / 版本 / SDK"),
-                    () => onStatus("复制失败"),
-                  );
-                }}
+                  disabled={!snOk || busy || !pkgSelected}
+                  title={
+                    pkgInfo && !pkgInfo.enabled
+                      ? "重新启用该应用 (pm enable)"
+                      : "停用该应用 (pm disable-user)"
+                  }
+                  onClick={() =>
+                    void togglePackageEnabled(pkgSelected, pkgInfo ? !pkgInfo.enabled : false)
+                  }
+                >
+                  {pkgInfo && !pkgInfo.enabled ? "启用" : "停用"}
+                </Button>
+                <Button
+                  className="apps-btn-danger-hover"
+                  disabled={!snOk || busy || !pkgSelected}
+                  onClick={() => void confirmAndClearData(pkgSelected)}
+                >
+                  清数据
+                </Button>
+                <Button
+                  disabled={!snOk || busy || !pkgSelected}
+                  title="重新读取当前应用详情"
+                  onClick={() => setPkgInfoNonce((n) => n + 1)}
+                >
+                  刷新详情
+                </Button>
+              </div>
+            </div>
+            <div className="apps-danger-zone">
+              <label className="check apps-keep">
+                <input
+                  type="checkbox"
+                  checked={keepData}
+                  disabled={!snOk || busy}
+                  onChange={(e) => setKeepData(e.target.checked)}
+                />
+                卸载时保留数据与缓存 (-k)
+              </label>
+              <Button
+                variant="danger-ghost"
+                className="apps-uninstall"
+                disabled={!snOk || busy || !pkgSelected}
+                onClick={() => void confirmAndUninstall(pkgSelected)}
               >
-                复制信息
+                卸载应用
               </Button>
             </div>
-            <label className="check apps-keep">
-              <input
-                type="checkbox"
-                checked={keepData}
-                disabled={!snOk || busy}
-                onChange={(e) => setKeepData(e.target.checked)}
-              />
-              卸载时保留数据与缓存 (-k)
-            </label>
-            <Button
-              variant="danger-ghost"
-              className="apps-uninstall"
-              disabled={!snOk || busy || !pkgSelected}
-              onClick={() => {
-                void dialog
-                  .confirm({
-                    title: "卸载应用",
-                    message: keepData
-                      ? "将卸载该应用，并保留其数据与缓存（-k）。"
-                      : "将从设备卸载该应用及其数据。",
-                    detail: pkgSelected,
-                    note: keepData
-                      ? "应用会被移除，但用户数据会保留。"
-                      : "此操作不可恢复，应用与数据都会被删除。",
-                    confirmLabel: "卸载",
-                    cancelLabel: "再想想",
-                    danger: true,
-                  })
-                  .then((ok) => {
-                    if (!ok) return;
-                    void wrap(`卸载 ${pkgSelected}…`, async () => {
-                      const r = await api.uninstall(
-                        deviceSn,
-                        pkgSelected,
-                        keepData,
-                      );
-                      onAppend(`[uninstall] ${pkgSelected}\n${r.output}`);
-                      onStatus(r.ok ? "卸载完成" : "卸载失败");
-                      if (r.ok) {
-                        setPackages((prev) =>
-                          prev.filter((x) => x !== pkgSelected),
-                        );
-                      }
-                    });
-                  });
-              }}
-            >
-              卸载应用
-            </Button>
             <p className="apps-hint" title="上方拖入区可分析/对比或安装；双击包名可启动，右键可快捷操作">
               拖入区可分析/对比或安装；双击启动，右键快捷操作
             </p>
@@ -1673,6 +1919,29 @@ export default function AppsPanel({
             }}
           >
             复制包名
+          </button>
+          <div className="apps-ctx-sep" />
+          <button
+            type="button"
+            className="apps-ctx-item apps-ctx-danger"
+            onClick={() => {
+              const target = pkgMenu.pkg;
+              setPkgMenu(null);
+              void confirmAndClearData(target);
+            }}
+          >
+            清空数据
+          </button>
+          <button
+            type="button"
+            className="apps-ctx-item apps-ctx-danger"
+            onClick={() => {
+              const target = pkgMenu.pkg;
+              setPkgMenu(null);
+              void confirmAndUninstall(target);
+            }}
+          >
+            卸载应用
           </button>
         </div>
       ) : null}

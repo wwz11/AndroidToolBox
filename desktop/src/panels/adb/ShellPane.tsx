@@ -9,6 +9,38 @@ import ShellTerminal, { type ShellTerminalHandle } from "../ShellTerminal";
 
 type ShellPreset = { cmd: string; label: string };
 
+const SHELL_PRESET_LAST_CMD_KEY = "toolbox.shell.presetLastCmd.v1";
+
+function readLastPresetCmd(): string {
+  try {
+    return localStorage.getItem(SHELL_PRESET_LAST_CMD_KEY) || "";
+  } catch {
+    return "";
+  }
+}
+
+function writeLastPresetCmd(cmd: string) {
+  try {
+    if (cmd) localStorage.setItem(SHELL_PRESET_LAST_CMD_KEY, cmd);
+    else localStorage.removeItem(SHELL_PRESET_LAST_CMD_KEY);
+  } catch {
+    /* ignore */
+  }
+}
+
+function resolvePresetIndex(
+  list: ShellPreset[],
+  preferredCmd: string,
+  fallbackIdx = 0,
+): number {
+  if (!list.length) return 0;
+  if (preferredCmd) {
+    const matched = list.findIndex((p) => p.cmd === preferredCmd);
+    if (matched >= 0) return matched;
+  }
+  return Math.max(0, Math.min(fallbackIdx, list.length - 1));
+}
+
 /** 单 token 模糊匹配评分（子串优先，其次按顺序子序列）；未命中返回 -1。 */
 function fuzzyScoreText(target: string, token: string): number {
   if (!token) return 0;
@@ -81,6 +113,8 @@ export default function ShellPane({ deviceSn, snOk, active, onStatus }: Props) {
   const presetMenuRef = useRef<HTMLDivElement | null>(null);
   const presetSearchRef = useRef<HTMLInputElement | null>(null);
   const presetListRef = useRef<HTMLUListElement | null>(null);
+  const presetLabelRef = useRef<HTMLInputElement | null>(null);
+  const presetDraftListRef = useRef<HTMLDivElement | null>(null);
 
   const shellWs = useRef<WebSocket | null>(null);
   const shellSn = useRef("");
@@ -104,10 +138,20 @@ export default function ShellPane({ deviceSn, snOk, active, onStatus }: Props) {
   const autoLogRef = useRef(autoLog);
   autoLogRef.current = autoLog;
 
+  function selectPreset(idx: number, list: ShellPreset[] = presets) {
+    const clamped = list.length ? Math.max(0, Math.min(idx, list.length - 1)) : 0;
+    setPresetIdx(clamped);
+    writeLastPresetCmd(list[clamped]?.cmd || "");
+  }
+
   useEffect(() => {
     void api
       .shellPresets()
-      .then((r) => setPresets(r.presets))
+      .then((r) => {
+        setPresets(r.presets);
+        const idx = resolvePresetIndex(r.presets, readLastPresetCmd(), 0);
+        setPresetIdx(idx);
+      })
       .catch(() => {
         /* ignore */
       });
@@ -401,9 +445,16 @@ export default function ShellPane({ deviceSn, snOk, active, onStatus }: Props) {
   useEffect(() => {
     if (!presetMenuOpen) return;
     setPresetQuery("");
-    setPresetHighlightIdx(0);
+    const clamped = presets.length
+      ? Math.max(0, Math.min(presetIdx, presets.length - 1))
+      : 0;
+    setPresetHighlightIdx(clamped);
     const raf = window.requestAnimationFrame(() => {
       presetSearchRef.current?.focus();
+      const item = presetListRef.current?.children[clamped] as
+        | HTMLElement
+        | undefined;
+      item?.scrollIntoView({ block: "nearest" });
     });
     const onDoc = (ev: MouseEvent) => {
       const el = presetMenuRef.current;
@@ -419,11 +470,21 @@ export default function ShellPane({ deviceSn, snOk, active, onStatus }: Props) {
       document.removeEventListener("mousedown", onDoc);
       document.removeEventListener("keydown", onKey);
     };
+    // 打开菜单时定位到当前选中项；打开期间不随 presetIdx 重复重置搜索框
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [presetMenuOpen]);
 
   useEffect(() => {
-    setPresetHighlightIdx(0);
-  }, [presetQuery]);
+    if (!presetMenuOpen) return;
+    if (presetQuery.trim()) {
+      setPresetHighlightIdx(0);
+    } else {
+      const clamped = presets.length
+        ? Math.max(0, Math.min(presetIdx, presets.length - 1))
+        : 0;
+      setPresetHighlightIdx(clamped);
+    }
+  }, [presetQuery, presetMenuOpen, presetIdx, presets.length]);
 
   useEffect(() => {
     if (!presetMenuOpen) return;
@@ -558,13 +619,59 @@ export default function ShellPane({ deviceSn, snOk, active, onStatus }: Props) {
     }
   }
 
-  function openPresetEditor() {
+  function normalizeDraftCmd(raw: string): string {
+    return raw.replace(/\r\n/g, "\n").replace(/\r/g, "\n").trim();
+  }
+
+  function applyFormIntoDraft(
+    list: ShellPreset[],
+    editIdx: number,
+    rawLabel: string,
+    rawCmd: string,
+  ): { next: ShellPreset[]; targetIdx: number } | null {
+    const c = normalizeDraftCmd(rawCmd);
+    if (!c) return null;
+    const first = splitShellScript(c)[0] || c;
+    const label = (rawLabel.trim() || first).slice(0, 120);
+    const next = list.map((p) => ({ ...p }));
+    if (editIdx >= 0 && editIdx < next.length) {
+      next[editIdx] = { cmd: c, label };
+      return { next, targetIdx: editIdx };
+    }
+    const exist = next.findIndex((p) => p.cmd === c);
+    if (exist >= 0) {
+      next[exist] = { cmd: c, label };
+      return { next, targetIdx: exist };
+    }
+    next.push({ cmd: c, label });
+    return { next, targetIdx: next.length - 1 };
+  }
+
+  function openPresetEditor(opts?: { editIdx?: number; createNew?: boolean }) {
     setPresetMenuOpen(false);
-    setPresetDraft(presets.map((p) => ({ ...p })));
+    const cloned = presets.map((p) => ({ ...p }));
+    setPresetDraft(cloned);
     setPresetDraftQuery("");
-    setPresetEditIdx(-1);
-    setPresetLabel("");
-    setPresetCmd("");
+    if (opts?.createNew || cloned.length === 0) {
+      setPresetEditIdx(-1);
+      setPresetLabel("");
+      setPresetCmd("");
+      window.requestAnimationFrame(() => {
+        presetLabelRef.current?.focus();
+      });
+    } else {
+      const requested = opts?.editIdx ?? presetIdx;
+      const targetIdx = Math.max(0, Math.min(requested, cloned.length - 1));
+      setPresetEditIdx(targetIdx);
+      setPresetLabel(cloned[targetIdx].label);
+      setPresetCmd(cloned[targetIdx].cmd);
+      window.requestAnimationFrame(() => {
+        const el = presetDraftListRef.current?.querySelector<HTMLElement>(
+          `[data-preset-idx="${targetIdx}"]`,
+        );
+        el?.scrollIntoView({ block: "nearest" });
+      });
+    }
     setPresetOpen(true);
   }
 
@@ -577,35 +684,71 @@ export default function ShellPane({ deviceSn, snOk, active, onStatus }: Props) {
   }
 
   function addOrUpdatePresetDraft() {
-    const c = presetCmd.replace(/\r\n/g, "\n").replace(/\r/g, "\n").trim();
+    const applied = applyFormIntoDraft(
+      presetDraft,
+      presetEditIdx,
+      presetLabel,
+      presetCmd,
+    );
+    if (!applied) {
+      onStatus("请填写命令");
+      return;
+    }
+    setPresetDraft(applied.next);
+    setPresetEditIdx(applied.targetIdx);
+    setPresetLabel(applied.next[applied.targetIdx].label);
+    setPresetCmd(applied.next[applied.targetIdx].cmd);
+    window.requestAnimationFrame(() => {
+      const el = presetDraftListRef.current?.querySelector<HTMLElement>(
+        `[data-preset-idx="${applied.targetIdx}"]`,
+      );
+      el?.scrollIntoView({ block: "nearest" });
+    });
+  }
+
+  function duplicatePresetDraft() {
+    if (presetEditIdx < 0) return;
+    const c = normalizeDraftCmd(presetCmd);
     if (!c) {
       onStatus("请填写命令");
       return;
     }
-    const first = splitShellScript(c)[0] || c;
-    const label = (presetLabel.trim() || first).slice(0, 120);
+    const baseLabel = (presetLabel.trim() || splitShellScript(c)[0] || c).slice(0, 114);
+    const copyLabel = `${baseLabel} (副本)`.slice(0, 120);
+    const insertAt = presetEditIdx + 1;
     setPresetDraft((prev) => {
       const next = [...prev];
-      if (presetEditIdx >= 0 && presetEditIdx < next.length) {
-        next[presetEditIdx] = { cmd: c, label };
-      } else {
-        const exist = next.findIndex((p) => p.cmd === c);
-        if (exist >= 0) next[exist] = { cmd: c, label };
-        else next.push({ cmd: c, label });
-      }
+      next.splice(insertAt, 0, { cmd: c, label: copyLabel });
       return next;
     });
-    setPresetEditIdx(-1);
-    setPresetLabel("");
-    setPresetCmd("");
+    setPresetEditIdx(insertAt);
+    setPresetLabel(copyLabel);
+    setPresetCmd(c);
+    window.requestAnimationFrame(() => {
+      const el = presetDraftListRef.current?.querySelector<HTMLElement>(
+        `[data-preset-idx="${insertAt}"]`,
+      );
+      el?.scrollIntoView({ block: "nearest" });
+      presetLabelRef.current?.focus();
+      presetLabelRef.current?.select();
+    });
   }
 
   function deletePresetDraft() {
     if (presetEditIdx < 0) return;
-    setPresetDraft((prev) => prev.filter((_, i) => i !== presetEditIdx));
-    setPresetEditIdx(-1);
-    setPresetLabel("");
-    setPresetCmd("");
+    const removedIdx = presetEditIdx;
+    const next = presetDraft.filter((_, i) => i !== removedIdx);
+    setPresetDraft(next);
+    if (next.length > 0) {
+      const nextIdx = Math.min(removedIdx, next.length - 1);
+      setPresetEditIdx(nextIdx);
+      setPresetLabel(next[nextIdx].label);
+      setPresetCmd(next[nextIdx].cmd);
+    } else {
+      setPresetEditIdx(-1);
+      setPresetLabel("");
+      setPresetCmd("");
+    }
   }
 
   function movePresetDraft(delta: number) {
@@ -620,19 +763,60 @@ export default function ShellPane({ deviceSn, snOk, active, onStatus }: Props) {
       return next;
     });
     setPresetEditIdx(to);
+    window.requestAnimationFrame(() => {
+      const el = presetDraftListRef.current?.querySelector<HTMLElement>(
+        `[data-preset-idx="${to}"]`,
+      );
+      el?.scrollIntoView({ block: "nearest" });
+    });
   }
 
   function resetPresetForm() {
     setPresetEditIdx(-1);
     setPresetLabel("");
     setPresetCmd("");
+    window.requestAnimationFrame(() => {
+      presetLabelRef.current?.focus();
+    });
   }
+
+  const formCmdNorm = normalizeDraftCmd(presetCmd);
+  const editingItem = presetEditIdx >= 0 ? presetDraft[presetEditIdx] : undefined;
+  const hasFormPendingChanges = Boolean(
+    editingItem
+      ? formCmdNorm &&
+          (formCmdNorm !== editingItem.cmd ||
+            (presetLabel.trim() || splitShellScript(formCmdNorm)[0] || formCmdNorm).slice(0, 120) !==
+              editingItem.label)
+      : formCmdNorm || presetLabel.trim(),
+  );
+  const hasDraftListChanges = useMemo(() => {
+    if (presetDraft.length !== presets.length) return true;
+    return presetDraft.some(
+      (p, idx) => p.cmd !== presets[idx]?.cmd || p.label !== presets[idx]?.label,
+    );
+  }, [presetDraft, presets]);
+  const presetCmdLineCount = useMemo(
+    () => splitShellScript(presetCmd).length,
+    [presetCmd],
+  );
 
   async function savePresetDraft() {
     try {
-      const r = await api.saveShellPresets(presetDraft);
+      let payload = presetDraft;
+      if (formCmdNorm && hasFormPendingChanges) {
+        const applied = applyFormIntoDraft(
+          presetDraft,
+          presetEditIdx,
+          presetLabel,
+          presetCmd,
+        );
+        if (applied) payload = applied.next;
+      }
+      const curCmd = presets[presetIdx]?.cmd || readLastPresetCmd();
+      const r = await api.saveShellPresets(payload);
       setPresets(r.presets);
-      setPresetIdx(0);
+      selectPreset(resolvePresetIndex(r.presets, curCmd, presetIdx), r.presets);
       setPresetOpen(false);
       onStatus(`已保存 ${r.presets.length} 条快捷命令`);
     } catch (e) {
@@ -758,7 +942,7 @@ export default function ShellPane({ deviceSn, snOk, active, onStatus }: Props) {
                         const hit =
                           filteredPresets[presetHighlightIdx] ?? filteredPresets[0];
                         if (hit) {
-                          setPresetIdx(hit.index);
+                          selectPreset(hit.index);
                           setPresetMenuOpen(false);
                         }
                       }
@@ -791,13 +975,15 @@ export default function ShellPane({ deviceSn, snOk, active, onStatus }: Props) {
                           key={`${p.label}-${origIdx}`}
                           role="option"
                           aria-selected={isSelected}
+                          className={`shell-preset-row${isSelected ? " active" : ""}${isHighlighted ? " highlighted" : ""}`}
+                          onMouseEnter={() => setPresetHighlightIdx(pos)}
                         >
                           <button
                             type="button"
-                            className={`shell-preset-item${isSelected ? " active" : ""}${isHighlighted ? " highlighted" : ""}`}
+                            className="shell-preset-item"
                             title={p.cmd}
                             onClick={() => {
-                              setPresetIdx(origIdx);
+                              selectPreset(origIdx);
                               setPresetMenuOpen(false);
                             }}
                           >
@@ -807,6 +993,17 @@ export default function ShellPane({ deviceSn, snOk, active, onStatus }: Props) {
                             <span className="shell-preset-item-cmd">
                               {presetCmdPreview(p.cmd)}
                             </span>
+                          </button>
+                          <button
+                            type="button"
+                            className="shell-preset-row-edit"
+                            title={`编辑「${(p.label || "").trim() || `命令 ${origIdx + 1}`}」`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openPresetEditor({ editIdx: origIdx });
+                            }}
+                          >
+                            编辑
                           </button>
                         </li>
                       );
@@ -821,9 +1018,9 @@ export default function ShellPane({ deviceSn, snOk, active, onStatus }: Props) {
                   <button
                     type="button"
                     className="shell-preset-foot-btn"
-                    onClick={openPresetEditor}
+                    onClick={() => openPresetEditor({ createNew: true })}
                   >
-                    编辑快捷命令
+                    + 添加快捷命令
                   </button>
                 </div>
               </div>
@@ -875,137 +1072,202 @@ export default function ShellPane({ deviceSn, snOk, active, onStatus }: Props) {
 
       <Modal
         open={presetOpen}
+        size="lg"
+        className="preset-editor-modal"
         onClose={() => setPresetOpen(false)}
         title={
           <div className="preset-modal-title">
             <strong>快捷命令</strong>
             <span className="preset-count">{presetDraft.length}</span>
+            {hasDraftListChanges || hasFormPendingChanges ? (
+              <span className="preset-dirty-badge">有未保存更改</span>
+            ) : null}
           </div>
         }
         footer={
-          <>
-            <Button onClick={() => setPresetOpen(false)}>取消</Button>
-            <Button variant="primary" onClick={() => void savePresetDraft()}>
-              保存全部
-            </Button>
-          </>
+          <div className="preset-modal-foot">
+            <span className="preset-modal-foot-hint">
+              {hasFormPendingChanges
+                ? "当前表单修改将在点击「保存全部」时一并写入"
+                : "点击左侧条目可快速编辑或调整顺序"}
+            </span>
+            <div className="preset-modal-foot-btns">
+              <Button onClick={() => setPresetOpen(false)}>取消</Button>
+              <Button variant="primary" onClick={() => void savePresetDraft()}>
+                保存全部
+              </Button>
+            </div>
+          </div>
         }
       >
-        {presetDraft.length > 0 ? (
-          <div className="preset-search-wrap">
-            <input
-              type="text"
-              className="field preset-search-input"
-              value={presetDraftQuery}
-              onChange={(e) => setPresetDraftQuery(e.target.value)}
-              placeholder="模糊搜索快捷命令（名称 / 命令）"
-              aria-label="模糊搜索快捷命令"
-            />
-            {presetDraftQuery ? (
-              <button
-                type="button"
-                className="shell-preset-search-clear"
-                onClick={() => setPresetDraftQuery("")}
-                title="清空搜索"
-                aria-label="清空搜索"
-              >
-                ×
-              </button>
-            ) : null}
-          </div>
-        ) : null}
-        <div className="preset-list">
-          {presetDraft.length === 0 ? (
-            <EmptyState
-              className="preset-empty"
-              title="还没有快捷命令"
-              description="在下方填写后点「添加」。"
-            />
-          ) : filteredDraftPresets.length === 0 ? (
-            <EmptyState
-              className="preset-empty"
-              title="未找到匹配的快捷命令"
-              description="可尝试输入名称或命令关键词。"
-            />
-          ) : (
-            filteredDraftPresets.map(({ preset: p, index: i }) => {
-              const lineCount = splitShellScript(p.cmd).length;
-              return (
-                <button
-                  key={`${p.cmd}-${i}`}
-                  type="button"
-                  className={`preset-item${presetEditIdx === i ? " active" : ""}`}
-                  onClick={() => selectPresetDraft(i)}
-                >
-                  <span className="preset-item-idx">{i + 1}</span>
-                  <span className="preset-item-body">
-                    <span className="preset-item-label">
-                      {p.label}
-                      {lineCount > 1 ? (
-                        <span className="preset-multi-tag">{lineCount} 条</span>
-                      ) : null}
-                    </span>
-                    <span className="preset-item-cmd">{presetCmdPreview(p.cmd)}</span>
-                  </span>
-                </button>
-              );
-            })
-          )}
-        </div>
-
-        <div className="preset-form">
-          <div className="preset-form-head">
-            <span>{presetEditIdx >= 0 ? `编辑第 ${presetEditIdx + 1} 条` : "新建快捷命令"}</span>
-            {presetEditIdx >= 0 ? (
-              <button type="button" className="link-btn" onClick={resetPresetForm}>
-                改为新建
-              </button>
-            ) : null}
-          </div>
-          <div className="preset-fields preset-fields-stack">
-            <label className="preset-field">
-              <span>名称</span>
+        <div className="preset-editor-layout">
+          <div className="preset-editor-left">
+            <div className="preset-search-wrap">
               <input
-                className="field"
-                value={presetLabel}
-                onChange={(e) => setPresetLabel(e.target.value)}
-                placeholder="下拉显示名，可留空"
+                type="text"
+                className="field preset-search-input"
+                value={presetDraftQuery}
+                onChange={(e) => setPresetDraftQuery(e.target.value)}
+                placeholder="模糊搜索（名称 / 命令）"
+                aria-label="模糊搜索快捷命令"
               />
-            </label>
-            <label className="preset-field grow">
-              <span>命令（每行一条，# 开头为注释，运行时依次执行）</span>
-              <textarea
-                className="field mono preset-cmd-area"
-                value={presetCmd}
-                onChange={(e) => setPresetCmd(e.target.value)}
-                rows={5}
-                placeholder={"getprop ro.product.model\nwm size\ndf -h"}
-              />
-            </label>
+              {presetDraftQuery ? (
+                <button
+                  type="button"
+                  className="shell-preset-search-clear"
+                  onClick={() => setPresetDraftQuery("")}
+                  title="清空搜索"
+                  aria-label="清空搜索"
+                >
+                  ×
+                </button>
+              ) : null}
+            </div>
+            <button
+              type="button"
+              className={`preset-add-row-btn${presetEditIdx < 0 ? " active" : ""}`}
+              onClick={resetPresetForm}
+            >
+              + 添加快捷命令
+            </button>
+            <div className="preset-list" ref={presetDraftListRef}>
+              {presetDraft.length === 0 ? (
+                <EmptyState
+                  className="preset-empty"
+                  title="还没有快捷命令"
+                  description="在右侧填写后点「添加到列表」。"
+                />
+              ) : filteredDraftPresets.length === 0 ? (
+                <EmptyState
+                  className="preset-empty"
+                  title="未找到匹配的快捷命令"
+                  description="可尝试输入名称或命令关键词。"
+                />
+              ) : (
+                filteredDraftPresets.map(({ preset: p, index: i }) => {
+                  const lineCount = splitShellScript(p.cmd).length;
+                  const titleText = presetOptionText(p);
+                  const isEditing = presetEditIdx === i;
+                  return (
+                    <div
+                      key={`${p.cmd}-${i}`}
+                      data-preset-idx={i}
+                      className={`preset-item-row${isEditing ? " active" : ""}`}
+                    >
+                      <button
+                        type="button"
+                        className="preset-item"
+                        onClick={() => selectPresetDraft(i)}
+                      >
+                        <span className="preset-item-idx">{i + 1}</span>
+                        <span className="preset-item-body">
+                          <span className="preset-item-label">
+                            {titleText}
+                            {lineCount > 1 ? (
+                              <span className="preset-multi-tag">{lineCount} 条</span>
+                            ) : null}
+                          </span>
+                          <span className="preset-item-cmd">{presetCmdPreview(p.cmd)}</span>
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        className={`preset-item-edit-btn${isEditing ? " active" : ""}`}
+                        onClick={() => {
+                          selectPresetDraft(i);
+                          window.requestAnimationFrame(() => {
+                            presetLabelRef.current?.focus();
+                          });
+                        }}
+                      >
+                        {isEditing ? "编辑中" : "编辑"}
+                      </button>
+                    </div>
+                  );
+                })
+              )}
+            </div>
           </div>
-          <div className="preset-form-actions">
-            <Button variant="primary" onClick={addOrUpdatePresetDraft}>
-              {presetEditIdx >= 0 ? "更新" : "添加"}
-            </Button>
-            <Button
-              disabled={presetEditIdx < 0}
-              onClick={() => movePresetDraft(-1)}
-            >
-              上移
-            </Button>
-            <Button
-              disabled={presetEditIdx < 0}
-              onClick={() => movePresetDraft(1)}
-            >
-              下移
-            </Button>
-            <Button
-              variant="danger-ghost"
-              disabled={presetEditIdx < 0}
-              onClick={deletePresetDraft}
-            >
-              删除
-            </Button>
+
+          <div className="preset-form">
+            <div className="preset-form-head">
+              <div className="preset-form-head-title">
+                <span>
+                  {presetEditIdx >= 0 ? `编辑第 ${presetEditIdx + 1} 条` : "新建快捷命令"}
+                </span>
+                {presetCmdLineCount > 0 ? (
+                  <span className="preset-line-badge">
+                    {presetCmdLineCount} 条可执行命令
+                  </span>
+                ) : null}
+              </div>
+              {presetEditIdx >= 0 ? (
+                <button type="button" className="link-btn" onClick={resetPresetForm}>
+                  改为新建
+                </button>
+              ) : null}
+            </div>
+            <div className="preset-fields preset-fields-stack">
+              <label className="preset-field">
+                <span>名称</span>
+                <input
+                  ref={presetLabelRef}
+                  className="field"
+                  value={presetLabel}
+                  onChange={(e) => setPresetLabel(e.target.value)}
+                  placeholder="下拉显示名，可留空（默认取首行命令）"
+                />
+              </label>
+              <label className="preset-field grow">
+                <span>命令（每行一条，# 开头为注释，Ctrl+Enter 应用到列表）</span>
+                <textarea
+                  className="field mono preset-cmd-area"
+                  value={presetCmd}
+                  onChange={(e) => setPresetCmd(e.target.value)}
+                  onKeyDown={(e) => {
+                    if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+                      e.preventDefault();
+                      addOrUpdatePresetDraft();
+                    }
+                  }}
+                  rows={8}
+                  placeholder={"getprop ro.product.model\nwm size\ndf -h"}
+                />
+              </label>
+            </div>
+            <div className="preset-form-actions">
+              <Button variant="primary" onClick={addOrUpdatePresetDraft}>
+                {presetEditIdx >= 0 ? "更新当前" : "添加到列表"}
+              </Button>
+              <Button
+                disabled={presetEditIdx <= 0}
+                title="向上移动一位"
+                onClick={() => movePresetDraft(-1)}
+              >
+                上移
+              </Button>
+              <Button
+                disabled={presetEditIdx < 0 || presetEditIdx >= presetDraft.length - 1}
+                title="向下移动一位"
+                onClick={() => movePresetDraft(1)}
+              >
+                下移
+              </Button>
+              <Button
+                disabled={presetEditIdx < 0}
+                title="复制当前命令为新条目"
+                onClick={duplicatePresetDraft}
+              >
+                复制
+              </Button>
+              <Button
+                variant="danger-ghost"
+                disabled={presetEditIdx < 0}
+                onClick={deletePresetDraft}
+              >
+                删除
+              </Button>
+            </div>
           </div>
         </div>
       </Modal>

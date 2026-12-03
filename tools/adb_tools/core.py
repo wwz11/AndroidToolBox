@@ -273,6 +273,23 @@ def run_adb_shell(device: str | None, shell_line: str) -> AdbShellResult:
     )
 
 
+def adb_is_rooted(device: str | None, *, timeout: float = 6.0) -> bool:
+    """检测目标设备当前 ``adb shell`` 是否已以 root (uid=0) 运行。"""
+    if not adb_available():
+        raise RuntimeError("未找到 adb")
+    r = run_adb(["shell", "id"], device, timeout=timeout)
+    if r.returncode != 0:
+        detail = format_adb_raw_output(r.stdout, r.stderr).strip()
+        raise RuntimeError(detail or f"adb shell id 失败 (exit {r.returncode})")
+    out = (r.stdout or "").strip()
+    if out == "0" or re.search(r"\buid=0\b", out):
+        return True
+    if not out:
+        prop = run_adb(["shell", "getprop", "service.adb.root"], device, timeout=timeout)
+        return prop.returncode == 0 and (prop.stdout or "").strip() == "1"
+    return False
+
+
 def adb_root_device(device: str | None) -> str:
     """对目标设备执行 ``adb root`` 并等待在线。"""
     if not adb_available():

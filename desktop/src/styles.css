@@ -950,13 +950,16 @@ input.field.net {
 }
 
 .chip-root.is-rooted {
-  color: var(--ok);
-  background: transparent;
-  font-weight: 600;
+  border-radius: 4px;
+  border: 1px solid color-mix(in srgb, var(--success) 40%, transparent);
+  color: var(--success);
+  background: color-mix(in srgb, var(--success) 15%, transparent);
+  font-weight: 650;
 }
 
 .chip-root.is-rooted:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--ok) 10%, transparent);
+  color: var(--success);
+  background: color-mix(in srgb, var(--success) 24%, transparent);
 }
 
 .chip-root:disabled {

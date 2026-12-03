@@ -25,6 +25,7 @@ from tools.adb_tools.capture_session import (
 )
 from tools.adb_tools.core import (
     BUILD_INFO_FIELDS,
+    adb_is_rooted,
     adb_package_pids,
     adb_root_device,
     capture_bugreport,
@@ -188,6 +189,16 @@ def shell(body: ShellBody, device: str = Query(...)) -> dict:
         "stderr": result.stderr,
         "ok": result.returncode == 0,
     }
+
+
+@router.get("/root-status")
+def root_status(device: str = Query(...)) -> dict:
+    sn = _require_sn(device)
+    try:
+        rooted = adb_is_rooted(sn)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return {"device": sn, "ok": True, "rooted": rooted}
 
 
 @router.post("/root")

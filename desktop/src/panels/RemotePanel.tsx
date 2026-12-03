@@ -1199,29 +1199,8 @@ export default function RemotePanel({
                 TV
               </div>
               <p>{previewHint}</p>
-              {snOk &&
-              embedAvail &&
-              !embedLive &&
-              !connecting &&
-              deviceOnline !== false ? (
-                <Button variant="primary" onClick={() => startEmbed()}>
-                  开始投屏
-                </Button>
-              ) : null}
             </div>
           )}
-          {lastShot && !embedLive && !fallbackOn && frameUrl ? (
-            <button
-              type="button"
-              className="remote-shot-edit-pill"
-              onClick={(e) => {
-                e.stopPropagation();
-                setShotEditorOpen(true);
-              }}
-            >
-              点击图片编辑截图（裁剪 / 标注 / 复制）
-            </button>
-          ) : null}
           {lastShot && showShotThumb && (embedLive || fallbackOn) ? (
             <div
               className="remote-shot-thumb"

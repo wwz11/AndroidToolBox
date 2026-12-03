@@ -81,7 +81,7 @@
   text-align: center;
   font-size: 12px;
   color: var(--muted);
-  padding: 10px 8px;
+  padding: 7px 8px;
   border-radius: var(--radius-md, 8px);
   border: 1px dashed var(--border);
   background: var(--field-bg, var(--surface-2));
@@ -112,12 +112,18 @@
   flex: 0 1 auto;
 }
 
+.apk-install-bar .file-btn {
+  height: 28px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+
 .apk-queue {
-  max-height: 140px;
+  max-height: 180px;
   overflow: auto;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 5px;
 }
 
 .apk-job {
@@ -129,6 +135,16 @@
   border-radius: var(--radius-md, 8px);
   background: var(--surface);
   border: 1px solid var(--border);
+}
+
+.apk-job.apk-job-fail {
+  align-items: flex-start;
+  border-color: color-mix(in srgb, var(--danger) 48%, var(--border));
+  background: color-mix(in srgb, var(--danger-soft) 55%, var(--surface));
+}
+
+.apk-job.apk-job-fail .apk-job-badge {
+  margin-top: 2px;
 }
 
 .apk-job-actions {
@@ -192,6 +208,20 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.apk-job-error {
+  margin-top: 2px;
+  font-size: 11px;
+  line-height: 1.4;
+  font-weight: 600;
+  color: var(--danger);
+  word-break: break-word;
+}
+
+.apk-job-actions .btn.apk-job-retry {
+  color: var(--accent);
+  font-weight: 600;
 }
 
 .apps-toolbar {
@@ -274,8 +304,43 @@
   gap: 6px;
 }
 
+.apps-scope {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md, 8px);
+  background: var(--surface);
+}
+
+.apps-chip {
+  height: 24px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-sm, 6px);
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.apps-chip:hover:not(:disabled) {
+  color: var(--text);
+  background: color-mix(in srgb, var(--text) 5%, transparent);
+}
+
 .apps-chip.active {
+  background: var(--accent-soft);
+  color: var(--accent);
   font-weight: 650;
+}
+
+.apps-chip:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .apps-count {
@@ -299,14 +364,48 @@
   gap: 10px;
 }
 
-.apps-list {
-  min-height: 120px;
-  max-height: 100%;
-  overflow: auto;
+.apps-list-col {
+  display: flex;
+  flex-direction: column;
+  min-height: 140px;
+  min-width: 0;
   border: 1px solid var(--border);
   border-radius: var(--radius-lg, 12px);
   background: var(--surface);
   box-shadow: var(--elev-1);
+  overflow: hidden;
+}
+
+.apps-list-head {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-2);
+  font-size: 12px;
+}
+
+.apps-list-check-all {
+  font-size: 12px;
+  color: var(--text);
+  font-weight: 500;
+}
+
+.apps-list-head-hint {
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.apps-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
   display: flex;
   flex-direction: column;
 }
@@ -448,8 +547,8 @@
 }
 
 .apps-state-badge.is-enabled {
-  background: color-mix(in srgb, var(--ok, #16a34a) 14%, transparent);
-  color: var(--ok, #16a34a);
+  background: color-mix(in srgb, var(--success) 15%, transparent);
+  color: var(--success);
 }
 
 .apps-state-badge.is-disabled {
@@ -558,20 +657,65 @@
   font-weight: 500;
 }
 
-.apps-action-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 7px;
+.apps-action-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
   margin-top: auto;
   padding-top: 4px;
 }
 
+.apps-action-row-3 {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 7px;
+}
+
+.apps-action-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 7px;
+}
+
+.apps-action-row-3 .btn,
 .apps-action-grid .btn {
   font-size: 12px;
   min-height: 30px;
   padding: 5px 8px;
   min-width: 0;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.apps-btn-warn:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--warn) 55%, var(--border));
+  color: var(--warn-text, var(--warn));
+  background: var(--warn-soft);
+}
+
+.apps-btn-danger-hover:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--danger) 55%, var(--border));
+  color: var(--danger);
+  background: var(--danger-soft);
+}
+
+.apps-btn-enable:not(:disabled) {
+  border-color: color-mix(in srgb, var(--success) 45%, var(--border));
+  color: var(--success);
+  background: color-mix(in srgb, var(--success) 12%, transparent);
+}
+
+.apps-btn-enable:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--success) 20%, transparent);
+}
+
+.apps-danger-zone {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border);
 }
 
 .apps-keep {
@@ -579,8 +723,6 @@
   color: var(--muted);
   flex-wrap: wrap;
   max-width: 100%;
-  padding-top: 8px;
-  border-top: 1px dashed var(--border);
 }
 
 .apps-uninstall {
@@ -685,8 +827,8 @@
 }
 
 .apps-perm-tag.is-granted {
-  background: color-mix(in srgb, var(--ok, #16a34a) 14%, transparent);
-  color: var(--ok, #16a34a);
+  background: color-mix(in srgb, var(--success) 15%, transparent);
+  color: var(--success);
 }
 
 .apps-perm-tag.is-denied {
@@ -734,6 +876,15 @@
   color: var(--accent);
 }
 
+.apps-ctx-item.apps-ctx-danger {
+  color: var(--danger);
+}
+
+.apps-ctx-item.apps-ctx-danger:hover {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
 .apps-ctx-sep {
   height: 1px;
   margin: 4px 6px;
@@ -767,9 +918,9 @@
     grid-template-columns: 1fr;
   }
 
-  .apps-list {
-    min-height: 140px;
-    max-height: 220px;
+  .apps-list-col {
+    min-height: 160px;
+    max-height: 250px;
   }
 
   .apps-detail-facts {
