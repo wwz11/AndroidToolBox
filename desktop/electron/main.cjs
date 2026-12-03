@@ -16,6 +16,25 @@ const crypto = require("node:crypto");
 const { spawn, exec } = require("node:child_process");
 const { promisify } = require("node:util");
 const execAsync = promisify(exec);
+
+function appendLauncherLog(message) {
+  try {
+    const line = `[${new Date().toISOString()}] ${String(message || "")}\n`;
+    const logPath = path.join(toolboxDataDir(), "launcher.log");
+    try {
+      const st = fs.statSync(logPath);
+      if (st.size > 512 * 1024) {
+        fs.writeFileSync(logPath, line, "utf8");
+        return;
+      }
+    } catch {
+      /* file does not exist yet */
+    }
+    fs.appendFileSync(logPath, line, "utf8");
+  } catch {
+    /* never throw from logger */
+  }
+}
 const http = require("node:http");
 const { autoUpdater } = require("electron-updater");
 
