@@ -59,6 +59,11 @@ _RPMB_SCRIPT = "rpmb_test_v7_dev.sh"
 _STRESS_RESULT_XLSX = "stress_result.xlsx"
 _IOZONE_RESULT_XLSX = "iozone_result.xlsx"
 _SUCCESS_FLAG = "<stdin>[3]: 0:"
+
+
+def _has_success_flag(lines: list[str] | None) -> bool:
+    """检查 adb shell 输出任意行是否包含成功标志（避免 stdout/stderr 乱序导致误判）。"""
+    return bool(lines) and any(_SUCCESS_FLAG in line for line in lines)
 _LAST_LINE_DATA_RE = re.compile(r"(\d+)\s*$")
 _SOURCE_CANDIDATES = (
     "/dev/block/system",
@@ -501,7 +506,7 @@ def run_stress(env: StepEnv, session: HeadlessLogSession) -> bool:
             f"dd if={work_dir}/source.bin of={work_dir}/source.bin_copy \n"
             "$? -ne 0 \n"
         )
-        if out1 and _SUCCESS_FLAG in out1[-1]:
+        if _has_success_flag(out1):
             write_pass += 1
             log("DEBUG write successful")
         else:
@@ -514,7 +519,7 @@ def run_stress(env: StepEnv, session: HeadlessLogSession) -> bool:
             f"dd if={work_dir}/source.bin of=/dev/null \n"
             "$? -ne 0 \n"
         )
-        if out2 and _SUCCESS_FLAG in out2[-1]:
+        if _has_success_flag(out2):
             read_pass += 1
             log("DEBUG read successful")
         else:
@@ -527,7 +532,7 @@ def run_stress(env: StepEnv, session: HeadlessLogSession) -> bool:
             f"cmp {work_dir}/source.bin {work_dir}/source.bin_copy \n"
             "$? -ne 0 \n"
         )
-        if out3 and _SUCCESS_FLAG in out3[-1]:
+        if _has_success_flag(out3):
             check_pass += 1
             log("DEBUG check successful")
         else:
@@ -582,7 +587,7 @@ def run_stress(env: StepEnv, session: HeadlessLogSession) -> bool:
             f"dd if={source} of=/dev/null bs=1024 count=1 \n"
             "$? -ne 0 \n"
         )
-        if not (probe and _SUCCESS_FLAG in probe[-1]):
+        if not _has_success_flag(probe):
             source = "/dev/urandom"
             log(f"INFO 分区直读受限，数据源改用 {source}")
         else:

@@ -301,6 +301,7 @@ export default function EmmcPanel({
   const logScroll = useStickyLogScroll(logText);
 
   const snOk = Boolean(deviceSn) && !browseOnly && deviceOnline;
+  const editLocked = !snOk || running || starting || stopping;
   const on = useMemo(
     () => ({
       stress: Boolean(selected.stress),
@@ -613,7 +614,7 @@ export default function EmmcPanel({
         <button
           type="button"
           className={`emmc-unit-btn${unit === "minutes" ? " is-active" : ""}`}
-          disabled={!snOk || running}
+          disabled={editLocked}
           onClick={() => {
             if (unit !== "minutes") onSwitch("minutes");
           }}
@@ -623,7 +624,7 @@ export default function EmmcPanel({
         <button
           type="button"
           className={`emmc-unit-btn${unit === "hours" ? " is-active" : ""}`}
-          disabled={!snOk || running}
+          disabled={editLocked}
           onClick={() => {
             if (unit !== "hours") onSwitch("hours");
           }}
@@ -1495,13 +1496,13 @@ export default function EmmcPanel({
               </span>
               <div className="emmc-btn-row tight">
                 <Button
-                  disabled={!snOk || running || !steps.length}
+                  disabled={editLocked || !steps.length}
                   onClick={() => setAll(true)}
                 >
                   全选
                 </Button>
                 <Button
-                  disabled={!snOk || running || !steps.length}
+                  disabled={editLocked || !steps.length}
                   onClick={() => setAll(false)}
                 >
                   清空
@@ -1572,7 +1573,7 @@ export default function EmmcPanel({
                     <input
                       type="checkbox"
                       checked={Boolean(selected[s.id])}
-                      disabled={!snOk || running}
+                      disabled={editLocked}
                       onChange={(e) =>
                         setSelected((prev) => ({
                           ...prev,
@@ -1639,7 +1640,7 @@ export default function EmmcPanel({
               <input
                 type="checkbox"
                 checked={stopOnFail}
-                disabled={!snOk || running}
+                disabled={editLocked}
                 onChange={(e) => setStopOnFail(e.target.checked)}
               />
               任一项失败时停止后续步骤
@@ -1667,7 +1668,7 @@ export default function EmmcPanel({
                             <input
                               className="field"
                               value={iozoneMb}
-                              disabled={!snOk || running}
+                              disabled={editLocked}
                               onChange={(e) => setIozoneMb(e.target.value)}
                             />
                             <span className="emmc-param-unit">MB</span>
@@ -1685,7 +1686,7 @@ export default function EmmcPanel({
                                 <input
                                   className="field"
                                   value={iozoneWriteMin}
-                                  disabled={!snOk || running}
+                                  disabled={editLocked}
                                   onChange={(e) =>
                                     setIozoneWriteMin(e.target.value)
                                   }
@@ -1699,7 +1700,7 @@ export default function EmmcPanel({
                                 <input
                                   className="field"
                                   value={iozoneReadMin}
-                                  disabled={!snOk || running}
+                                  disabled={editLocked}
                                   onChange={(e) =>
                                     setIozoneReadMin(e.target.value)
                                   }
@@ -1727,7 +1728,7 @@ export default function EmmcPanel({
                               type="radio"
                               name={`stress-mode-${deviceSn || "browse"}`}
                               checked={stressMode === "count"}
-                              disabled={!snOk || running}
+                              disabled={editLocked}
                               onChange={() => setStressMode("count")}
                             />
                             按次数
@@ -1737,7 +1738,7 @@ export default function EmmcPanel({
                               type="radio"
                               name={`stress-mode-${deviceSn || "browse"}`}
                               checked={stressMode === "minutes"}
-                              disabled={!snOk || running}
+                              disabled={editLocked}
                               onChange={() => setStressMode("minutes")}
                             />
                             按时长
@@ -1751,7 +1752,7 @@ export default function EmmcPanel({
                             <input
                               className="field"
                               value={loopNum}
-                              disabled={!snOk || running}
+                              disabled={editLocked}
                               onChange={(e) => setLoopNum(e.target.value)}
                             />
                           </label>
@@ -1762,7 +1763,7 @@ export default function EmmcPanel({
                               <input
                                 className="field"
                                 value={stressMinutes}
-                                disabled={!snOk || running}
+                                disabled={editLocked}
                                 onChange={(e) =>
                                   setStressMinutes(e.target.value)
                                 }
@@ -1823,7 +1824,7 @@ export default function EmmcPanel({
                               type="radio"
                               name={`reboot-mode-${deviceSn || "browse"}`}
                               checked={rebootMode === "hours"}
-                              disabled={!snOk || running}
+                              disabled={editLocked}
                               onChange={() => setRebootMode("hours")}
                             />
                             按时长
@@ -1833,7 +1834,7 @@ export default function EmmcPanel({
                               type="radio"
                               name={`reboot-mode-${deviceSn || "browse"}`}
                               checked={rebootMode === "count"}
-                              disabled={!snOk || running}
+                              disabled={editLocked}
                               onChange={() => setRebootMode("count")}
                             />
                             按次数
@@ -1848,7 +1849,7 @@ export default function EmmcPanel({
                               <input
                                 className="field"
                                 value={rebootHours}
-                                disabled={!snOk || running}
+                                disabled={editLocked}
                                 onChange={(e) => setRebootHours(e.target.value)}
                               />
                               {renderUnitToggle(
@@ -1869,7 +1870,7 @@ export default function EmmcPanel({
                             <input
                               className="field"
                               value={rebootCount}
-                              disabled={!snOk || running}
+                              disabled={editLocked}
                               onChange={(e) => setRebootCount(e.target.value)}
                             />
                           </label>
@@ -1880,7 +1881,7 @@ export default function EmmcPanel({
                             <input
                               className="field"
                               value={bootTimeoutSec}
-                              disabled={!snOk || running}
+                              disabled={editLocked}
                               onChange={(e) => setBootTimeoutSec(e.target.value)}
                             />
                             <span className="emmc-param-unit">秒</span>
@@ -1913,7 +1914,7 @@ export default function EmmcPanel({
                               type="radio"
                               name={`ota-mode-${deviceSn || "browse"}`}
                               checked={otaMode === "count"}
-                              disabled={!snOk || running}
+                              disabled={editLocked}
                               onChange={() => setOtaMode("count")}
                             />
                             按次数
@@ -1923,7 +1924,7 @@ export default function EmmcPanel({
                               type="radio"
                               name={`ota-mode-${deviceSn || "browse"}`}
                               checked={otaMode === "minutes"}
-                              disabled={!snOk || running}
+                              disabled={editLocked}
                               onChange={() => setOtaMode("minutes")}
                             />
                             按时长
@@ -1938,7 +1939,7 @@ export default function EmmcPanel({
                               <input
                                 className="field"
                                 value={otaCount}
-                                disabled={!snOk || running}
+                                disabled={editLocked}
                                 onChange={(e) => setOtaCount(e.target.value)}
                               />
                             </label>
@@ -1949,7 +1950,7 @@ export default function EmmcPanel({
                                 <input
                                   className="field"
                                   value={otaMaxRun}
-                                  disabled={!snOk || running}
+                                  disabled={editLocked}
                                   onChange={(e) => setOtaMaxRun(e.target.value)}
                                 />
                                 {renderUnitToggle(
@@ -1974,7 +1975,7 @@ export default function EmmcPanel({
                             <input
                               className="field"
                               value={otaRetry}
-                              disabled={!snOk || running}
+                              disabled={editLocked}
                               onChange={(e) => setOtaRetry(e.target.value)}
                             />
                           </label>
@@ -1984,7 +1985,7 @@ export default function EmmcPanel({
                               <input
                                 className="field"
                                 value={otaTimeout}
-                                disabled={!snOk || running}
+                                disabled={editLocked}
                                 onChange={(e) => setOtaTimeout(e.target.value)}
                               />
                               <span className="emmc-param-unit">分</span>
@@ -1996,7 +1997,7 @@ export default function EmmcPanel({
                               <input
                                 className="field"
                                 value={otaInterval}
-                                disabled={!snOk || running}
+                                disabled={editLocked}
                                 onChange={(e) => setOtaInterval(e.target.value)}
                               />
                               <span className="emmc-param-unit">分</span>
@@ -2009,14 +2010,14 @@ export default function EmmcPanel({
                             <input
                               className="field mono"
                               value={otaPath}
-                              disabled={!snOk || running}
+                              disabled={editLocked}
                               onChange={(e) => setOtaPath(e.target.value)}
                               placeholder="请选择 OTA 升级包"
                             />
                             <button
                               type="button"
                               className="btn"
-                              disabled={!snOk || running}
+                              disabled={editLocked}
                               onClick={() =>
                                 void (async () => {
                                   const pick = window.toolbox?.chooseFile;
@@ -2059,7 +2060,7 @@ export default function EmmcPanel({
                             <input
                               className="field"
                               value={rpmbMin}
-                              disabled={!snOk || running}
+                              disabled={editLocked}
                               onChange={(e) => setRpmbMin(e.target.value)}
                             />
                             {renderUnitToggle(

@@ -166,12 +166,13 @@ class TestFeishuSheets(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
-            flow_dir = base / "logs" / "emmc" / "FLOW99"
+            # headless_steps.py 实际保存路径为 <base_dir>/output/emmc/logs/<flow_no>/
+            flow_dir = base / "output" / "emmc" / "logs" / "FLOW99"
             flow_dir.mkdir(parents=True, exist_ok=True)
             log_file = flow_dir / "iozone_100M_run1_20261203.log"
             log_file.write_text("iozone ok\n", encoding="utf-8")
 
-            report_dir = base / "reports" / "FLOW99"
+            report_dir = base / "output" / "emmc" / "reports"
             report_dir.mkdir(parents=True, exist_ok=True)
             report_path = report_dir / "eMMC_report.xlsx"
             wb = openpyxl.Workbook()

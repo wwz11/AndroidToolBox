@@ -716,9 +716,9 @@ def _write_feishu_cell_image(
 
 
 def _find_emmc_log_file(fname: str, report_path: Path) -> Path | None:
-    """按流程号目录、常规 logs 目录及递归兜底查找本地 eMMC/Iozone 日志文件。"""
+    """按流程号目录、output/emmc/logs、常规 logs 目录及递归兜底查找本地 eMMC/Iozone 日志文件。"""
     from tools.emmc_test import report_template as rt
-    from tools.emmc_test.headless_log import emmc_logs_dir
+    from tools.emmc_test.headless_log import _app_base_dir, emmc_logs_dir
 
     clean = (fname or "").strip()
     if not clean or any(sep in clean for sep in ("/", "\\")):
@@ -726,25 +726,37 @@ def _find_emmc_log_file(fname: str, report_path: Path) -> Path | None:
         return p if p.is_file() else None
 
     flow_no = rt.flow_no_from_report_path(report_path)
+    base_emmc_logs = emmc_logs_dir()
+    # headless_steps.py 将 iozone 日志写入 <base_dir>/output/emmc/logs/<flow_no>/
+    output_emmc_logs = _app_base_dir() / "output" / "emmc" / "logs"
+    report_logs_root = report_path.parent.parent / "logs"
+
     candidates: list[Path] = []
     if flow_no:
-        candidates.append(emmc_logs_dir(flow_no) / clean)
-    base_emmc_logs = emmc_logs_dir()
+        candidates.extend(
+            [
+                report_logs_root / flow_no / clean,
+                output_emmc_logs / flow_no / clean,
+                emmc_logs_dir(flow_no) / clean,
+            ]
+        )
     candidates.extend(
         [
+            report_logs_root / clean,
+            output_emmc_logs / clean,
             base_emmc_logs / clean,
             report_path.parent / "logs" / clean,
-            report_path.parent.parent / "logs" / clean,
         ]
     )
     for cand in candidates:
         if cand.is_file():
             return cand
 
-    if base_emmc_logs.is_dir():
-        for match in base_emmc_logs.rglob(clean):
-            if match.is_file():
-                return match
+    for search_root in (report_logs_root, output_emmc_logs, base_emmc_logs):
+        if search_root.is_dir():
+            for match in search_root.rglob(clean):
+                if match.is_file():
+                    return match
     return None
 
 

@@ -128,7 +128,7 @@ def _try_restart_adb_server() -> None:
         pass
 
 
-def list_adb_devices(*, timeout: float = 4.0) -> list[tuple[str, str]]:
+def list_adb_devices(*, timeout: float = 8.0) -> list[tuple[str, str]]:
     """列出当前所有已识别的 ADB 设备及对应状态 (serial, state)。"""
     r = run_adb(["devices"], None, timeout=timeout)
     out: list[tuple[str, str]] = []

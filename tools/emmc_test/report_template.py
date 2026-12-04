@@ -328,6 +328,7 @@ def create_report_with_header(
     meta: ReportHeaderMeta,
     *,
     base_dir: Path | None = None,
+    sync_online: bool = True,
 ) -> Path:
     """填写表头后从模版创建报告文件。"""
     flow = flow_no.strip()
@@ -345,6 +346,7 @@ def create_report_with_header(
         template_path=template,
         meta=meta,
         flow_no=flow,
+        sync_online=sync_online,
     )
 
 
@@ -354,6 +356,7 @@ def update_report_header(
     *,
     current_path: Path,
     base_dir: Path | None = None,
+    sync_online: bool = True,
 ) -> Path:
     """更新已有报告头部，必要时按导入项目/流程号重命名文件。"""
     path = relocate_report_for_import_project(
@@ -367,6 +370,7 @@ def update_report_header(
         template_path=default_template_path(base_dir),
         meta=meta,
         flow_no=flow_no.strip(),
+        sync_online=sync_online,
     )
 
 
@@ -638,6 +642,7 @@ def write_report_header(
     template_path: Path,
     meta: ReportHeaderMeta,
     flow_no: str = "",
+    sync_online: bool = True,
 ) -> Path:
     _ensure_workbook(report_path, template_path)
     wb = _load_workbook(report_path)
@@ -662,7 +667,8 @@ def write_report_header(
         saved = _save_workbook(wb, report_path)
     finally:
         wb.close()
-    _try_sync_online_report(saved, notify=False)
+    if sync_online:
+        _try_sync_online_report(saved, notify=False)
     return saved
 
 
@@ -1331,6 +1337,20 @@ def write_ota_result(
             next_step=next_step,
         )
         return saved
+
+
+def sync_online_report_async(report_path: Path, *, notify: bool = False) -> None:
+    """在后台线程异步同步在线飞书报告，避免阻塞本地 HTTP 请求超时。"""
+    import threading
+
+    t = threading.Thread(
+        target=_try_sync_online_report,
+        args=(report_path,),
+        kwargs={"notify": notify},
+        name="feishu-report-sync",
+        daemon=True,
+    )
+    t.start()
 
 
 def _try_sync_online_report(

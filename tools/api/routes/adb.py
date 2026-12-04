@@ -94,7 +94,7 @@ def _devices_payload_unlocked(*, force: bool = False) -> dict:
 
     rows: list[tuple[str, str]] = []
     try:
-        rows = list_adb_devices()
+        rows = list_adb_devices(timeout=8.0)
         ready = [s for s, st in rows if st == "device"]
     except Exception as exc:
         if (
@@ -110,18 +110,22 @@ def _devices_payload_unlocked(*, force: bool = False) -> dict:
             cached["selected"] = _selected_sn
             return cached
         _kick_adb_server()
-        if not _adb_ready_cached(force=force):
-            payload = {
-                "devices": [],
-                "rows": [],
-                "selected": _selected_sn,
-                "adb_available": False,
-                "message": "adb 不可用",
-            }
-            _devices_cache = payload
-            _devices_cache_at = now
-            return payload
-        raise HTTPException(status_code=500, detail=str(exc)) from exc
+        try:
+            rows = list_adb_devices(timeout=8.0)
+            ready = [s for s, st in rows if st == "device"]
+        except Exception as retry_exc:
+            if not _adb_ready_cached(force=force):
+                payload = {
+                    "devices": [],
+                    "rows": [],
+                    "selected": _selected_sn,
+                    "adb_available": False,
+                    "message": "adb 不可用",
+                }
+                _devices_cache = payload
+                _devices_cache_at = now
+                return payload
+            raise HTTPException(status_code=500, detail=str(retry_exc)) from retry_exc
 
     _adb_ready = True
     _adb_ready_at = now

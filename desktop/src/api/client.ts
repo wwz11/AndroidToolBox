@@ -1294,6 +1294,7 @@ export const api = {
     }>("/emmc/report/header", {
       method: "POST",
       body: JSON.stringify(body),
+      timeoutMs: 120_000,
     }),
   emmcStart: (
     device: string,

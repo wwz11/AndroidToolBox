@@ -231,15 +231,24 @@ def save_report_header(body: ReportHeaderBody) -> dict:
                 meta,
                 current_path=existing_path,
                 base_dir=_base(),
+                sync_online=False,
             )
             created = False
         else:
-            saved = create_report_with_header(flow, meta, base_dir=_base())
+            saved = create_report_with_header(
+                flow,
+                meta,
+                base_dir=_base(),
+                sync_online=False,
+            )
             created = True
     except FileExistsError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
+    from tools.emmc_test.report_template import sync_online_report_async
+
+    sync_online_report_async(saved, notify=False)
     return {
         "ok": True,
         "created": created,
