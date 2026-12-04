@@ -519,6 +519,310 @@
   background: var(--warn-soft);
 }
 
+.emmc-bug-split {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--success) 45%, var(--border));
+  background: color-mix(in srgb, var(--success) 10%, var(--surface));
+  overflow: hidden;
+}
+
+.emmc-bug-split-link,
+.emmc-bug-split-add {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--success);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.4;
+  padding: 2px 7px;
+  cursor: pointer;
+}
+
+.emmc-bug-split-add {
+  padding: 2px 6px;
+  border-left: 1px solid color-mix(in srgb, var(--success) 30%, var(--border));
+}
+
+.emmc-bug-split-link:hover,
+.emmc-bug-split-add:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--success) 18%, var(--surface));
+}
+
+.emmc-bug-split-add:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.emmc-bug-path-btn {
+  color: var(--accent);
+}
+
+.emmc-bug-btn {
+  flex: 0 0 auto;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--danger) 45%, var(--border));
+  background: color-mix(in srgb, var(--danger) 12%, var(--surface));
+  color: var(--danger);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.4;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.emmc-bug-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--danger) 20%, var(--surface));
+  border-color: var(--danger);
+}
+
+.emmc-bug-btn.is-done {
+  border-color: color-mix(in srgb, var(--success) 45%, var(--border));
+  background: color-mix(in srgb, var(--success) 12%, var(--surface));
+  color: var(--success);
+}
+
+.emmc-bug-btn:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.emmc-steps-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.emmc-bug-assignee-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.emmc-bug-assignee-box {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.emmc-bug-assignee-box input {
+  width: 112px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12px;
+}
+
+.emmc-bug-search-btn {
+  padding: 3px 7px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.emmc-bug-search-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.emmc-assignee-drop {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 4px);
+  min-width: 220px;
+  max-height: 200px;
+  overflow-y: auto;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
+  z-index: 40;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.emmc-assignee-opt {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  padding: 5px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  color: var(--text);
+}
+
+.emmc-assignee-opt:hover {
+  background: var(--accent-soft);
+}
+
+.emmc-assignee-name {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.emmc-assignee-mail {
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.emmc-bug-assignee-box.is-modal {
+  width: 100%;
+  gap: 6px;
+}
+
+.emmc-bug-assignee-box.is-modal .field {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
+}
+
+.emmc-assignee-drop.is-down {
+  bottom: auto;
+  top: calc(100% + 4px);
+  left: 0;
+  right: auto;
+  width: 100%;
+}
+
+.emmc-bug-readonly {
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 12px;
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.emmc-header-grid .emmc-param .field.emmc-bug-textarea {
+  height: auto;
+  min-height: 112px;
+  padding: 8px 10px;
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.45;
+  resize: vertical;
+}
+
+.emmc-bug-modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.emmc-bug-context {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.emmc-bug-ctx-pill {
+  font-size: 11px;
+  line-height: 1.4;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--muted);
+}
+
+.emmc-bug-ctx-pill.is-fail {
+  color: var(--danger);
+  background: var(--danger-soft);
+  border-color: color-mix(in srgb, var(--danger) 35%, var(--border));
+  font-weight: 600;
+}
+
+.emmc-bug-ctx-pill.is-attach {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+  border-color: color-mix(in srgb, var(--accent) 30%, var(--border));
+}
+
+.emmc-bug-section {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.emmc-bug-section .emmc-header-grid {
+  padding: 0;
+}
+
+.emmc-bug-row-title {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 124px;
+  gap: 12px;
+}
+
+.emmc-bug-row-title .emmc-param .field {
+  width: 100%;
+  max-width: none;
+}
+
+.emmc-bug-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.emmc-bug-matched {
+  font-style: normal;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--success);
+  background: color-mix(in srgb, var(--success) 14%, var(--surface));
+  padding: 0 6px;
+  border-radius: 999px;
+}
+
+.emmc-bug-modal-tip {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 12px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.emmc-assignee-empty {
+  padding: 8px;
+  font-size: 12px;
+  color: var(--muted);
+  text-align: center;
+}
+
 .emmc-step.result-pass {
   border-color: color-mix(in srgb, var(--success) 45%, var(--border));
   background: color-mix(in srgb, var(--success) 10%, var(--surface));

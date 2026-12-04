@@ -63,16 +63,26 @@ function formatTime(ts: number): string {
 
 function inferContextMeta(): { source: string; device: string } {
   try {
-    const nav = document.querySelector(".nav-item.active")?.textContent?.trim() || "";
+    const nav =
+      document
+        .querySelector(".nav-item.active .nav-item-label")
+        ?.textContent?.trim() ||
+      document.querySelector(".nav-item.active")?.textContent?.trim() ||
+      "";
     const sub = document.querySelector(".subtab.active")?.textContent?.trim() || "";
     const source = nav === "设备" && sub ? `设备 · ${sub}` : nav || sub || "";
 
     let device = "";
-    if (nav === "设备") {
-      const chip = document.querySelector(".chips .chip.active .chip-label");
-      const label = chip?.textContent?.trim() || "";
+    const activeChips = document.querySelectorAll<HTMLElement>(
+      ".chips .chip.active .chip-label",
+    );
+    for (const chip of activeChips) {
+      if (chip.offsetParent === null) continue;
+      const raw = chip.textContent?.trim() || "";
+      const label = raw.replace(/\s*·\s*已断开$/, "").trim();
       if (label && label !== "新设备" && label !== "未连接") {
-        device = label;
+        device = chip.getAttribute("title")?.split(" · ")[0]?.trim() || label;
+        break;
       }
     }
     if (!device) {

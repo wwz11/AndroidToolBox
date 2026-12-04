@@ -4,9 +4,12 @@
 
 from __future__ import annotations
 
+import json
 import re
 import tempfile
 import threading
+import urllib.error
+import urllib.request
 import uuid
 from collections import deque
 from dataclasses import asdict, dataclass, field
@@ -36,6 +39,8 @@ from tools.emmc_test.report_template import (
     set_feishu_report_for_flow,
     synced_template_path,
     update_report_header,
+    write_bug_link_to_report,
+    _try_sync_online_report,
 )
 from tools.feishu_sheets import (
     build_feishu_oauth_url,
@@ -1127,3 +1132,302 @@ def api_agent_reset(device: str = "") -> dict:
         return reset_agent_state(sn)
     except Exception as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+DEFAULT_N8N_BUG_WEBHOOK = "https://n8n.seirobotics.net/webhook/toolbox-emmc-create-bug"
+DEFAULT_N8N_USER_SEARCH_WEBHOOK = "https://n8n.seirobotics.net/webhook/toolbox-feishu-user-search"
+DEFAULT_N8N_VERSION_SEARCH_WEBHOOK = "https://n8n.seirobotics.net/webhook/toolbox-feishu-version-search"
+DEFAULT_FEISHU_PROJECT_KEY = "69c5e678b8272239b50a66fa"
+
+
+@router.get("/bug/users")
+def get_emmc_bug_users(q: str = "", project_key: str = DEFAULT_FEISHU_PROJECT_KEY) -> dict:
+    """按关键词搜索飞书项目空间成员，用于提 Bug 时选择经办人。"""
+    keyword = (q or "").strip()
+    if not keyword:
+        return {"ok": True, "users": []}
+    data = json.dumps(
+        {"q": keyword, "project_key": project_key.strip() or DEFAULT_FEISHU_PROJECT_KEY},
+        ensure_ascii=False,
+    ).encode("utf-8")
+    req = urllib.request.Request(
+        DEFAULT_N8N_USER_SEARCH_WEBHOOK,
+        data=data,
+        headers={"Content-Type": "application/json; charset=utf-8"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            raw = resp.read().decode("utf-8", errors="replace")
+        parsed = json.loads(raw) if raw.strip() else {}
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"查询飞书项目成员失败: {exc}") from exc
+    users = parsed.get("users") if isinstance(parsed, dict) else []
+    return {"ok": True, "users": users if isinstance(users, list) else []}
+
+
+@router.get("/bug/versions")
+def get_emmc_bug_versions(q: str = "", project_key: str = DEFAULT_FEISHU_PROJECT_KEY) -> dict:
+    """按关键词搜索飞书项目软件版本，用于提 Bug 时选择发现问题软件版本。"""
+    keyword = (q or "").strip()
+    if not keyword:
+        return {"ok": True, "versions": []}
+    data = json.dumps(
+        {"q": keyword, "project_key": project_key.strip() or DEFAULT_FEISHU_PROJECT_KEY},
+        ensure_ascii=False,
+    ).encode("utf-8")
+    req = urllib.request.Request(
+        DEFAULT_N8N_VERSION_SEARCH_WEBHOOK,
+        data=data,
+        headers={"Content-Type": "application/json; charset=utf-8"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            raw = resp.read().decode("utf-8", errors="replace")
+        parsed = json.loads(raw) if raw.strip() else {}
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"查询飞书项目版本失败: {exc}") from exc
+    versions = parsed.get("versions") if isinstance(parsed, dict) else []
+    return {"ok": True, "versions": versions if isinstance(versions, list) else []}
+
+
+class EmmcCreateBugBody(BaseModel):
+    step: str = Field(..., min_length=1)
+    title: str = Field(..., min_length=1)
+    description: str = ""
+    device_id: str = ""
+    flow_no: str = ""
+    internal_model: str = ""
+    import_project: str = ""
+    expected_result: str = ""
+    actual_result: str = ""
+    env_info: str = ""
+    sw_version: str = ""
+    sw_version_id: str = ""
+    assignee: str = "张旦红"
+    assignee_user_key: str = ""
+    reporter_name: str = ""
+    reporter_user_key: str = ""
+    priority: str = "P1"
+    priority_value: str = "option_2"
+    project_key: str = DEFAULT_FEISHU_PROJECT_KEY
+    webhook_url: str = ""
+
+
+def _find_latest_step_log(flow_no: str, step: str, device_id: str) -> Path | None:
+    """查找当前流程/步骤对应的最新本地 .log 文件。"""
+    if not flow_no:
+        return None
+    try:
+        log_dir = emmc_logs_dir(flow_no)
+    except Exception:
+        return None
+    if not log_dir.is_dir():
+        return None
+    candidates = sorted(
+        (p for p in log_dir.glob(f"{step}_*.log") if p.is_file()),
+        key=lambda p: p.stat().st_mtime,
+        reverse=True,
+    )
+    if device_id and candidates:
+        sn_clean = re.sub(r"[^A-Za-z0-9._-]+", "_", device_id)
+        for p in candidates:
+            if sn_clean in p.name or device_id in p.name:
+                return p
+    if candidates:
+        return candidates[0]
+    all_logs = sorted(
+        (p for p in log_dir.glob("*.log") if p.is_file()),
+        key=lambda p: p.stat().st_mtime,
+        reverse=True,
+    )
+    return all_logs[0] if all_logs else None
+
+
+def _encode_multipart_form(fields: dict[str, str], file_field: str, file_path: Path | None) -> tuple[bytes, str]:
+    """构造 multipart/form-data 请求体（零第三方依赖）。"""
+    boundary = f"----ToolBoxBoundary{uuid.uuid4().hex}"
+    chunks: list[bytes] = []
+    for k, v in fields.items():
+        chunks.append(
+            f'--{boundary}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode("utf-8")
+        )
+    if file_path is not None and file_path.is_file():
+        raw_bytes = file_path.read_bytes()
+        # 飞书附件上限 100MB，保守限制 50MB
+        if len(raw_bytes) <= 50 * 1024 * 1024:
+            chunks.append(
+                (
+                    f'--{boundary}\r\nContent-Disposition: form-data; name="{file_field}"; '
+                    f'filename="{file_path.name}"\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n'
+                ).encode("utf-8")
+            )
+            chunks.append(raw_bytes)
+            chunks.append(b"\r\n")
+    chunks.append(f"--{boundary}--\r\n".encode("utf-8"))
+    return b"".join(chunks), f"multipart/form-data; boundary={boundary}"
+
+
+def _read_device_system_version(device_id: str) -> tuple[str, str]:
+    """尽力从已连接设备读取当前系统版本 (display.id, incremental)。"""
+    sn = (device_id or "").strip()
+    if not sn:
+        return "", ""
+    display_id = ""
+    incremental = ""
+    try:
+        from tools.adb_runtime import run_adb
+
+        r1 = run_adb(["shell", "getprop", "ro.build.display.id"], sn, timeout=3.0)
+        if r1.returncode == 0:
+            display_id = (r1.stdout or "").strip()
+        r2 = run_adb(["shell", "getprop", "ro.build.version.incremental"], sn, timeout=3.0)
+        if r2.returncode == 0:
+            incremental = (r2.stdout or "").strip()
+    except Exception:
+        pass
+    return display_id, incremental
+
+
+@router.get("/system-version")
+def get_emmc_system_version(device: str = "") -> dict:
+    """从已连接设备读取当前系统版本（ro.build.display.id）。"""
+    sn = require_sn(device) if device else ""
+    display_id, _ = _read_device_system_version(sn)
+    return {
+        "device": sn,
+        "system_version": display_id,
+    }
+
+
+@router.post("/bug")
+def post_emmc_create_bug(body: EmmcCreateBugBody) -> dict:
+    """将 eMMC Fail 测试项通过 n8n Webhook 提交到飞书项目创建缺陷（含匹配 .log 附件）。"""
+    url = (body.webhook_url or "").strip() or DEFAULT_N8N_BUG_WEBHOOK
+    feishu_cfg = load_feishu_config()
+    header_meta: dict = {}
+    flow_no = body.flow_no.strip()
+    if flow_no:
+        try:
+            rpath = report_path_for_flow(flow_no, base_dir=_base())
+            if rpath.is_file():
+                hm = read_report_header(rpath)
+                header_meta = asdict(hm) if hm is not None else {}
+        except Exception:
+            header_meta = {}
+
+    internal_model = body.internal_model.strip() or str(header_meta.get("internal_model") or "").strip()
+    import_project = body.import_project.strip() or str(header_meta.get("import_project") or "").strip()
+    device_sw, device_inc = _read_device_system_version(body.device_id)
+    sw_version = device_sw or body.sw_version.strip()
+    if not device_inc and sw_version:
+        # 兼容从形如 "... 11507" 或 "... 1373 release-keys" 提取构建号
+        m_inc = re.search(r"\b(\d{4,6})\b(?:\s+release-keys)?\s*$", sw_version)
+        if m_inc:
+            device_inc = m_inc.group(1)
+    env_parts = [
+        body.env_info.strip(),
+        f"设备 SN: {body.device_id.strip()}" if body.device_id.strip() else "",
+        f"内部机型号: {internal_model}" if internal_model else "",
+        f"导入项目: {import_project}" if import_project else "",
+        f"软件版本: {header_meta.get('sw_test_userdebug')}" if header_meta.get("sw_test_userdebug") else "",
+        f"GOTA 版本: {header_meta.get('gota_version')}" if header_meta.get("gota_version") else "",
+        (
+            f"eMMC: {' / '.join(str(header_meta[k]).strip() for k in ('emmc_brand', 'emmc_model', 'emmc_capacity_gb', 'emmc_spec') if header_meta.get(k))}"
+            if any(header_meta.get(k) for k in ("emmc_brand", "emmc_model", "emmc_capacity_gb", "emmc_spec"))
+            else ""
+        ),
+    ]
+    env_info = "\n".join(p for p in env_parts if p)
+
+    payload = {
+        "title": body.title.strip(),
+        "step": body.step.strip(),
+        "description": body.description.strip(),
+        "device_id": body.device_id.strip(),
+        "flow_no": flow_no,
+        "internal_model": internal_model,
+        "import_project": import_project,
+        "sw_version": sw_version,
+        "sw_version_id": body.sw_version_id.strip(),
+        "sw_incremental": device_inc,
+        "expected_result": body.expected_result.strip(),
+        "actual_result": body.actual_result.strip(),
+        "env_info": env_info,
+        "reporter_name": body.reporter_name.strip() or str(feishu_cfg.get("user_name") or header_meta.get("tester") or "").strip(),
+        "reporter_union_id": "" if body.reporter_user_key.strip() else str(feishu_cfg.get("user_union_id") or "").strip(),
+        "reporter_email": "" if body.reporter_user_key.strip() else str(feishu_cfg.get("user_email") or "").strip(),
+        "reporter_user_key": body.reporter_user_key.strip(),
+        "assignee": body.assignee.strip() or "张旦红",
+        "assignee_user_key": body.assignee_user_key.strip(),
+        "priority": body.priority.strip() or "P1",
+        "priority_value": body.priority_value.strip() or "option_2",
+        "project_key": body.project_key.strip() or DEFAULT_FEISHU_PROJECT_KEY,
+    }
+    log_file = _find_latest_step_log(flow_no, body.step.strip(), body.device_id.strip())
+    if log_file is not None:
+        data, content_type = _encode_multipart_form(payload, "file", log_file)
+    else:
+        data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        content_type = "application/json; charset=utf-8"
+
+    req = urllib.request.Request(
+        url,
+        data=data,
+        headers={"Content-Type": content_type},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            raw = resp.read().decode("utf-8", errors="replace")
+    except urllib.error.HTTPError as exc:
+        err_body = exc.read().decode("utf-8", errors="replace") if exc.fp else ""
+        raise HTTPException(
+            status_code=502,
+            detail=f"n8n Webhook 返回 HTTP {exc.code}: {err_body or exc.reason}",
+        ) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"调用 n8n Webhook 失败: {exc}") from exc
+
+    try:
+        parsed = json.loads(raw) if raw.strip() else {}
+    except json.JSONDecodeError:
+        parsed = {"raw": raw}
+
+    if isinstance(parsed, dict) and parsed.get("ok") is False:
+        raise HTTPException(
+            status_code=502,
+            detail=str(parsed.get("error") or "飞书项目创建缺陷失败"),
+        )
+
+    work_item_id = parsed.get("work_item_id") if isinstance(parsed, dict) else None
+    if not work_item_id:
+        raise HTTPException(
+            status_code=502,
+            detail="飞书项目未返回有效缺陷 ID，请检查 n8n 执行日志",
+        )
+    issue_url = f"https://project.feishu.cn/project_management_new/issue01/detail/{work_item_id}"
+    report_written = False
+    if issue_url and flow_no:
+        try:
+            rpath = report_path_for_flow(flow_no, base_dir=_base())
+            if rpath.is_file():
+                report_written = write_bug_link_to_report(
+                    rpath,
+                    body.step.strip(),
+                    issue_url,
+                    flow_no=flow_no,
+                )
+                if report_written:
+                    _try_sync_online_report(rpath, notify=False)
+        except Exception:
+            report_written = False
+
+    return {
+        "ok": True,
+        "work_item_id": work_item_id,
+        "issue_url": issue_url,
+        "report_written": report_written,
+        "result": parsed,
+    }

@@ -99,7 +99,8 @@ function filterPackagesFuzzy(packages: string[], query: string): string[] {
 function formatBytes(n: number): string {
   if (n < 1024) return `${n} B`;
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
-  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+  if (n < 1024 * 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 }
 
 function apkViewFromResponse(
@@ -284,6 +285,9 @@ export default function AppsPanel({
   const [pkgFilter, setPkgFilter] = useState("");
   const [pkgScope, setPkgScope] = useState<PkgScope>("third");
   const [packages, setPackages] = useState<string[]>([]);
+  const [pkgStorage, setPkgStorage] = useState<
+    Record<string, { total: number; app: number; data: number; cache: number }>
+  >({});
   const [pkgSelected, setPkgSelected] = useState("");
   const [checkedPkgs, setCheckedPkgs] = useState<string[]>([]);
   const [pkgInfo, setPkgInfo] = useState<{
@@ -338,6 +342,7 @@ export default function AppsPanel({
   useEffect(() => {
     setCheckedPkgs([]);
     setPkgMenu(null);
+    setPkgStorage({});
     lastCheckedIdxRef.current = -1;
   }, [deviceSn]);
 
@@ -407,6 +412,14 @@ export default function AppsPanel({
     const key = `${deviceSn}:${pkgScope}`;
     if (!force && pkgCacheKey.current === key && packages.length) return;
     const req = ++pkgListReq.current;
+    void api
+      .packagesStorage(deviceSn)
+      .then((m) => {
+        if (req === pkgListReq.current) setPkgStorage(m.storage || {});
+      })
+      .catch(() => {
+        /* 设备不支持或超时时静默保留 */
+      });
     const r = await api.packages(deviceSn, "", pkgScope);
     if (req !== pkgListReq.current) return;
     setPackages(r.packages);
@@ -1495,6 +1508,11 @@ export default function AppsPanel({
               ) : (
               filteredPkgs.map((p, idx) => {
                 const isChecked = checkedSet.has(p);
+                const st = pkgStorage[p];
+                const sizeText = st && st.total > 0 ? formatBytes(st.total) : "";
+                const sizeTitle = st
+                  ? `应用占用：${formatBytes(st.total)}（应用 ${formatBytes(st.app)} / 数据 ${formatBytes(st.data)} / 缓存 ${formatBytes(st.cache)}）`
+                  : "";
                 return (
                   <div
                     key={p}
@@ -1567,6 +1585,11 @@ export default function AppsPanel({
                       }}
                     />
                     <span className="apps-item-name">{p}</span>
+                    {sizeText ? (
+                      <span className="apps-item-mem" title={sizeTitle}>
+                        {sizeText}
+                      </span>
+                    ) : null}
                   </div>
                 );
               })

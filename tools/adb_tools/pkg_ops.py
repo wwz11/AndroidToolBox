@@ -4,7 +4,9 @@
 
 from __future__ import annotations
 
+import json
 import re
+import shlex
 import time
 from pathlib import Path
 
@@ -519,3 +521,79 @@ def adb_export_package_apk(
         "saved_dir": str(base_dir.resolve()),
         "output": "\n".join(outputs) or f"已导出 {len(saved_paths)} 个文件",
     }
+
+
+def _parse_diskstats_array(text: str, label: str) -> list:
+    m = re.search(rf"^{re.escape(label)}:\s*(\[.*?\])\s*$", text, re.MULTILINE)
+    if not m:
+        return []
+    try:
+        val = json.loads(m.group(1))
+        return val if isinstance(val, list) else []
+    except Exception:
+        return []
+
+
+def adb_packages_storage(device: str | None) -> dict[str, dict[str, int]]:
+    """通过 `dumpsys diskstats` 获取各应用占用存储大小（字节：total/app/data/cache）。"""
+    if not adb_available():
+        raise RuntimeError("未找到 adb")
+    r = run_adb(["shell", "dumpsys", "diskstats"], device, timeout=15.0)
+    text = (r.stdout or "") + "\n" + (r.stderr or "")
+    pkgs = _parse_diskstats_array(text, "Package Names")
+    app_sizes = _parse_diskstats_array(text, "App Sizes")
+    data_sizes = _parse_diskstats_array(text, "App Data Sizes")
+    cache_sizes = _parse_diskstats_array(text, "Cache Sizes")
+
+    out: dict[str, dict[str, int]] = {}
+    if pkgs:
+        for i, raw_pkg in enumerate(pkgs):
+            pkg = str(raw_pkg or "").strip()
+            if not pkg:
+                continue
+            app_b = int(app_sizes[i]) if i < len(app_sizes) and app_sizes[i] is not None else 0
+            data_b = int(data_sizes[i]) if i < len(data_sizes) and data_sizes[i] is not None else 0
+            cache_b = int(cache_sizes[i]) if i < len(cache_sizes) and cache_sizes[i] is not None else 0
+            total_b = app_b + data_b + cache_b
+            out[pkg] = {
+                "total": total_b,
+                "app": app_b,
+                "data": data_b,
+                "cache": cache_b,
+            }
+        if out:
+            return out
+
+    # 兜底：部分旧固件无 diskstats 包明细，改用 pm list packages -f + stat 获取 APK 大小
+    pm = run_adb(["shell", "pm", "list", "packages", "-f"], device, timeout=15.0)
+    path_to_pkg: dict[str, str] = {}
+    for line in (pm.stdout or "").splitlines():
+        s = line.strip()
+        if not s.startswith("package:") or "=" not in s:
+            continue
+        body = s.removeprefix("package:")
+        apk_path, pkg_name = body.rsplit("=", 1)
+        apk_path = apk_path.strip()
+        pkg_name = pkg_name.strip()
+        if apk_path and pkg_name:
+            path_to_pkg[apk_path] = pkg_name
+    if not path_to_pkg:
+        return out
+
+    paths = list(path_to_pkg.keys())
+    for start in range(0, len(paths), 80):
+        batch = paths[start : start + 80]
+        cmd = "stat -c '%s %n' " + " ".join(shlex.quote(p) for p in batch)
+        st = run_adb(["shell", cmd], device, timeout=15.0)
+        for line in (st.stdout or "").splitlines():
+            parts = line.strip().split(" ", 1)
+            if len(parts) != 2:
+                continue
+            try:
+                sz = int(parts[0].strip())
+            except ValueError:
+                continue
+            pkg_name = path_to_pkg.get(parts[1].strip())
+            if pkg_name:
+                out[pkg_name] = {"total": sz, "app": sz, "data": 0, "cache": 0}
+    return out

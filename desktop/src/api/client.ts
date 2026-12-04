@@ -468,6 +468,14 @@ export const api = {
       count: number;
       scope?: string;
     }>(`/adb/device/packages${q({ device, q: filter || undefined, scope })}`),
+  packagesStorage: (device: string) =>
+    request<{
+      device: string;
+      storage: Record<
+        string,
+        { total: number; app: number; data: number; cache: number }
+      >;
+    }>(`/adb/device/packages/storage${q({ device })}`, { timeoutMs: 18_000 }),
   packageInfo: (device: string, pkg: string) =>
     request<{
       device: string;
@@ -1369,6 +1377,60 @@ export const api = {
     }),
   emmcStop: (jobId: string) =>
     request<{ ok: boolean }>(`/emmc/jobs/${jobId}/stop`, { method: "POST" }),
+  emmcSystemVersion: (device: string) =>
+    request<{ device: string; system_version: string }>(
+      `/emmc/system-version${q({ device })}`,
+      { timeoutMs: 5000 },
+    ),
+  emmcCreateBug: (body: {
+    step: string;
+    title: string;
+    description?: string;
+    device_id?: string;
+    flow_no?: string;
+    import_project?: string;
+    expected_result?: string;
+    actual_result?: string;
+    env_info?: string;
+    sw_version?: string;
+    sw_version_id?: string;
+    assignee?: string;
+    assignee_user_key?: string;
+    reporter_name?: string;
+    reporter_user_key?: string;
+    priority?: string;
+    priority_value?: string;
+    project_key?: string;
+  }) =>
+    request<{
+      ok: boolean;
+      work_item_id?: string | number | null;
+      issue_url?: string;
+      report_written?: boolean;
+      result?: unknown;
+    }>("/emmc/bug", {
+      method: "POST",
+      body: JSON.stringify(body),
+      timeoutMs: 60_000,
+    }),
+  emmcBugUsers: (qText: string) =>
+    request<{
+      ok: boolean;
+      users: Array<{
+        user_key: string;
+        name: string;
+        name_en?: string;
+        email?: string;
+      }>;
+    }>(`/emmc/bug/users${q({ q: qText.trim() })}`, { timeoutMs: 15_000 }),
+  emmcBugVersions: (qText: string) =>
+    request<{
+      ok: boolean;
+      versions: Array<{
+        id: string;
+        name: string;
+      }>;
+    }>(`/emmc/bug/versions${q({ q: qText.trim() })}`, { timeoutMs: 15_000 }),
   emmcAgentStatus: (device: string) =>
     request<{
       installed: boolean;

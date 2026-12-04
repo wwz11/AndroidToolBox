@@ -1401,3 +1401,51 @@ def _try_sync_online_report(
             )
     except Exception:
         pass
+
+
+_BUG_LINK_CELLS: dict[str, tuple[int, int]] = {
+    "iozone": (17, 13),  # M17:M20 (100M 区块对应的Jira链接)
+    "stress": (28, 10),  # J28:J29
+    "reboot": (32, 10),  # J32
+    "rpmb": (35, 10),    # J35
+    "ota": (38, 10),     # J38
+}
+
+
+def write_bug_link_to_report(
+    report_path: Path,
+    step_id: str,
+    bug_url: str,
+    *,
+    flow_no: str = "",
+) -> bool:
+    """将飞书项目缺陷链接写入本地报告对应测试项的「对应的Jira链接」单元格（中英文 Sheet 同步写入）。"""
+    url = (bug_url or "").strip()
+    if not url or not report_path.is_file():
+        return False
+    coord = _BUG_LINK_CELLS.get((step_id or "").strip().lower())
+    if coord is None:
+        return False
+    row, col = coord
+    lock_key = flow_no.strip() or flow_no_from_report_path(report_path) or str(report_path)
+    with flow_lock(lock_key):
+        wb = _load_workbook(report_path)
+        changed = False
+        for ws in wb.worksheets:
+            title_low = (ws.title or "").lower()
+            if "history" in title_low:
+                continue
+            r_idx, c_idx = row, col
+            for rng in ws.merged_cells.ranges:
+                if rng.min_row <= r_idx <= rng.max_row and rng.min_col <= c_idx <= rng.max_col:
+                    r_idx, c_idx = rng.min_row, rng.min_col
+                    break
+            cell = ws.cell(row=r_idx, column=c_idx)
+            existing = str(cell.value or "").strip()
+            if url in existing:
+                continue
+            cell.value = f"{existing}\n{url}".strip() if existing else url
+            changed = True
+        if changed:
+            wb.save(report_path)
+    return True

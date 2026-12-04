@@ -22,6 +22,8 @@ _KEY_APP_SECRET = "feishu.app_secret"
 _KEY_TEMPLATE_URL = "feishu.template_url"
 _KEY_NOTIFY_ENABLED = "feishu.notify_enabled"
 _KEY_USER_OPEN_ID = "feishu.user_open_id"
+_KEY_USER_UNION_ID = "feishu.user_union_id"
+_KEY_USER_EMAIL = "feishu.user_email"
 _KEY_USER_NAME = "feishu.user_name"
 _KEY_USER_ACCESS_TOKEN = "feishu.user_access_token"
 _KEY_USER_REFRESH_TOKEN = "feishu.user_refresh_token"
@@ -51,6 +53,8 @@ def load_feishu_config() -> dict[str, Any]:
     # 默认通知到飞书，不可关闭
     notify_enabled = True
     user_open_id = str(get(_KEY_USER_OPEN_ID, "") or "").strip()
+    user_union_id = str(get(_KEY_USER_UNION_ID, "") or "").strip()
+    user_email = str(get(_KEY_USER_EMAIL, "") or "").strip()
     user_name = str(get(_KEY_USER_NAME, "") or "").strip()
     return {
         "app_id": app_id,
@@ -59,6 +63,8 @@ def load_feishu_config() -> dict[str, Any]:
         "template_url": template_url,
         "notify_enabled": notify_enabled,
         "user_open_id": user_open_id,
+        "user_union_id": user_union_id,
+        "user_email": user_email,
         "user_name": user_name,
         "user_logged_in": bool(user_open_id),
     }
@@ -89,6 +95,8 @@ def logout_feishu_user() -> dict[str, Any]:
 
     for k in (
         _KEY_USER_OPEN_ID,
+        _KEY_USER_UNION_ID,
+        _KEY_USER_EMAIL,
         _KEY_USER_NAME,
         _KEY_USER_ACCESS_TOKEN,
         _KEY_USER_REFRESH_TOKEN,
@@ -798,12 +806,14 @@ def sync_report_xlsx_to_feishu(
             # 按单元格粒度只写有值的单元格（避免覆盖模板原有说明/公式/合并格占位）
             for r in range(1, 39):
                 for c in range(1, 15):
-                    # 仅同步软件写入区：R1C1标题、R3-R9表头值、R13-R24 iozone(含J列日志与K列结果)、R26-R29 压测、R32 reboot、R35 rpmb、R38 ota
+                    # 仅同步软件写入区：R1C1标题、R3-R9表头值、R13-R24 iozone(含J列日志、K列结果、M列Jira链接)、R26-R29 压测(含J列Jira链接)、R32 reboot、R35 rpmb、R38 ota
                     if not (
                         (r == 1 and c == 1)
                         or (3 <= r <= 9 and c in (2, 5, 8))
                         or (13 <= r <= 24 and 1 <= c <= 11)
+                        or (r in (13, 17, 21) and c == 13)
                         or (26 <= r <= 29 and 1 <= c <= 8)
+                        or (r in (28, 32, 35, 38) and c == 10)
                         or (r in (32, 35, 38) and 1 <= c <= 8)
                     ):
                         continue
@@ -951,11 +961,15 @@ def exchange_feishu_oauth_code(*, app_id: str, app_secret: str, code: str) -> di
     info_res = _request_json("GET", "/authen/v1/user_info", token=user_token)
     u = info_res.get("data") or {}
     open_id = str(u.get("open_id") or "").strip()
+    union_id = str(u.get("union_id") or "").strip()
+    email = str(u.get("enterprise_email") or u.get("email") or "").strip()
     name = str(u.get("name") or u.get("en_name") or "").strip()
     if not open_id:
         raise RuntimeError("未获取到飞书用户 open_id")
 
     put(_KEY_USER_OPEN_ID, open_id)
+    put(_KEY_USER_UNION_ID, union_id)
+    put(_KEY_USER_EMAIL, email)
     put(_KEY_USER_NAME, name)
     put(_KEY_USER_ACCESS_TOKEN, user_token)
     if refresh_token:

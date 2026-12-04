@@ -469,6 +469,10 @@ export default function App() {
             <div className="nav-group-label">{group.label}</div>
             {group.items.map((item) => {
               const busy = activityByNav.get(item.key) || [];
+              const badgeCount =
+                item.key === "devices"
+                  ? busy.filter((a) => a.id.startsWith("device:")).length
+                  : busy.length;
               const tip = busy.length
                 ? `进行中 · ${busy.map((a) => a.label).join("；")}`
                 : undefined;
@@ -490,8 +494,8 @@ export default function App() {
                   </span>
                   {busy.length ? (
                     <span className="nav-item-badge" aria-label={tip}>
-                      {busy.length > 1 ? (
-                        <span className="nav-item-count">{busy.length}</span>
+                      {badgeCount > 1 ? (
+                        <span className="nav-item-count">{badgeCount}</span>
                       ) : null}
                       <span className="nav-item-dot" />
                     </span>

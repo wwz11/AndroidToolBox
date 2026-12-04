@@ -146,6 +146,7 @@ export default function EmmcPanel({
     }
   });
   const [importProject, setImportProject] = useState("");
+  const [swVersion, setSwVersion] = useState("");
   const [jobId, setJobId] = useState("");
   const [logs, setLogs] = useState<string[]>([]);
   const [running, setRunning] = useState(false);
@@ -213,6 +214,58 @@ export default function EmmcPanel({
   const feishuLoginCancelRef = useRef(false);
   const feishuPopupRef = useRef<Window | null>(null);
   const [stepResults, setStepResults] = useState<Record<string, string>>({});
+  const [bugBusyStep, setBugBusyStep] = useState("");
+  const [bugAssignee, setBugAssignee] = useState(() => {
+    try {
+      const saved = localStorage.getItem("emmc.bugAssignee") || "";
+      return !saved || saved === "张但红" ? "张旦红" : saved;
+    } catch {
+      return "张旦红";
+    }
+  });
+  const [userHits, setUserHits] = useState<
+    Array<{ user_key: string; name: string; name_en?: string; email?: string }>
+  >([]);
+  const [userPickerField, setUserPickerField] = useState<
+    "assignee" | "reporter" | null
+  >(null);
+  const [userSearching, setUserSearching] = useState(false);
+  const userSearchTimerRef = useRef<number | null>(null);
+  const userSearchCacheRef = useRef<
+    Map<
+      string,
+      Array<{ user_key: string; name: string; name_en?: string; email?: string }>
+    >
+  >(new Map());
+  const [versionHits, setVersionHits] = useState<
+    Array<{ id: string; name: string }>
+  >([]);
+  const [versionOpen, setVersionOpen] = useState(false);
+  const [versionSearching, setVersionSearching] = useState(false);
+  const versionSearchTimerRef = useRef<number | null>(null);
+  const versionSearchCacheRef = useRef<
+    Map<string, Array<{ id: string; name: string }>>
+  >(new Map());
+  const [bugDraft, setBugDraft] = useState<{
+    step: string;
+    stepLabel: string;
+    title: string;
+    priority: "P0" | "P1" | "P2" | "P3";
+    assignee: string;
+    assigneeUserKey: string;
+    reporter: string;
+    reporterUserKey: string;
+    expectedResult: string;
+    actualResult: string;
+    description: string;
+    importProject: string;
+    flowNo: string;
+    swVersion: string;
+    swVersionId: string;
+  } | null>(null);
+  const [bugCreated, setBugCreated] = useState<
+    Record<string, { id?: string | number | null; url?: string }>
+  >({});
   const [stepProgress, setStepProgress] = useState<
     Record<string, { current: number; total: number; text: string }>
   >({});
@@ -377,6 +430,21 @@ export default function EmmcPanel({
   }, [active, setStatus]);
 
   const reportLoadedRef = useRef("");
+
+  useEffect(() => {
+    const fk = flowNo.trim() || "_default";
+    try {
+      const raw = localStorage.getItem(`emmc.bugCreated.${fk}`);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object") {
+          setBugCreated(parsed);
+          return;
+        }
+      }
+    } catch {}
+    setBugCreated({});
+  }, [flowNo]);
 
   useEffect(() => {
     if (!active) return;
@@ -1275,6 +1343,7 @@ export default function EmmcPanel({
       logCursorRef.current = 0;
       setLogs([]);
       setStepResults({});
+      setBugCreated({});
       setStepProgress({});
       setBackendStressStats(null);
       setCurrentStep(sendSteps[0] || "");
@@ -1326,6 +1395,348 @@ export default function EmmcPanel({
   const pipelineTotal = running
     ? stepsTotal || pickedCount
     : pickedCount || stepsTotal;
+
+  function searchBugVersions(kw: string, immediate = false) {
+    if (versionSearchTimerRef.current != null) {
+      window.clearTimeout(versionSearchTimerRef.current);
+      versionSearchTimerRef.current = null;
+    }
+    const q = kw.trim();
+    if (!q) {
+      setVersionHits([]);
+      setVersionOpen(false);
+      return;
+    }
+    const cacheKey = q.toLowerCase();
+    const cached = versionSearchCacheRef.current.get(cacheKey);
+    if (cached) {
+      setVersionHits(cached);
+      setVersionOpen(true);
+      return;
+    }
+    const run = async () => {
+      setVersionSearching(true);
+      setVersionOpen(true);
+      try {
+        const r = await api.emmcBugVersions(q);
+        const list = r.versions || [];
+        versionSearchCacheRef.current.set(cacheKey, list);
+        setVersionHits(list);
+      } catch {
+        setVersionHits([]);
+      } finally {
+        setVersionSearching(false);
+      }
+    };
+    if (immediate) {
+      void run();
+    } else {
+      versionSearchTimerRef.current = window.setTimeout(() => void run(), 250);
+    }
+  }
+
+  function searchBugUsers(
+    field: "assignee" | "reporter",
+    kw: string,
+    immediate = false,
+  ) {
+    if (userSearchTimerRef.current != null) {
+      window.clearTimeout(userSearchTimerRef.current);
+      userSearchTimerRef.current = null;
+    }
+    const q = kw.trim();
+    if (!q) {
+      setUserHits([]);
+      setUserPickerField(null);
+      return;
+    }
+    const cacheKey = q.toLowerCase();
+    const cached = userSearchCacheRef.current.get(cacheKey);
+    if (cached) {
+      setUserHits(cached);
+      setUserPickerField(field);
+      return;
+    }
+    const run = async () => {
+      setUserSearching(true);
+      setUserPickerField(field);
+      try {
+        const r = await api.emmcBugUsers(q);
+        const list = r.users || [];
+        userSearchCacheRef.current.set(cacheKey, list);
+        setUserHits(list);
+      } catch {
+        setUserHits([]);
+      } finally {
+        setUserSearching(false);
+      }
+    };
+    if (immediate) {
+      void run();
+    } else {
+      userSearchTimerRef.current = window.setTimeout(() => void run(), 250);
+    }
+  }
+
+  const PRIORITY_VALUE_MAP: Record<string, string> = {
+    P0: "option_1",
+    P1: "option_2",
+    P2: "option_3",
+    P3: "ckzn_hjzp",
+  };
+
+  function openBugModal(step: Step, itemProgress: string) {
+    if (bugBusyStep) return;
+    const projectName = importProject.trim();
+    const flowText = flowNo.trim();
+    const titlePrefix = projectName
+      ? `[eMMC][${projectName}]`
+      : flowText
+        ? `[eMMC][流程${flowText}]`
+        : "[eMMC]";
+
+    // 过滤掉本地路径等噪音行，提取关键报错/结果行
+    const cleanLogs = logLines
+      .map((l) => l.trim())
+      .filter(
+        (l) =>
+          l &&
+          !l.includes("结果已写入 ") &&
+          !l.includes("测试日志图片:") &&
+          !l.includes("测试报告已更新:") &&
+          !l.includes("日志已保存:") &&
+          !l.includes("INFO 测试报告:"),
+      );
+    const errorLines = cleanLogs
+      .filter((l) =>
+        /(?:error|fail|exception|timeout|超时|失败|异常|低于|crash)/i.test(l),
+      )
+      .slice(-8);
+
+    let summaryReason = `测试失败（Fail${itemProgress ? `，${itemProgress}` : ""}）`;
+    let stepConfigDesc = "";
+    let expectedDesc = `${step.label} 全部轮次执行通过（Pass），无报错或异常。`;
+    let actualDesc = `${step.label} 判定 Fail${itemProgress ? `（进度 ${itemProgress}）` : ""}。`;
+
+    if (step.id === "iozone") {
+      const resultLine = [...cleanLogs]
+        .reverse()
+        .find((l) => l.includes("测试结果:"));
+      const writeVal = resultLine?.match(/'write_rate':\s*'([^']+)'/)?.[1];
+      const readVal = resultLine?.match(/'read_rate':\s*'([^']+)'/)?.[1];
+      const rewriteVal = resultLine?.match(/'rewrite_rate':\s*'([^']+)'/)?.[1];
+      const randWriteVal = resultLine?.match(/'randomwrite_rate':\s*'([^']+)'/)?.[1];
+      const wMin = iozoneWriteMin.trim() || "100";
+      const rMin = iozoneReadMin.trim() || "100";
+      stepConfigDesc = `文件大小 ${iozoneMb || "100"}MB，判定阈值：write >= ${wMin} MB/S，read >= ${rMin} MB/S`;
+      expectedDesc = `iozone 顺序写 >= ${wMin} MB/S、顺序读 >= ${rMin} MB/S，判定 Pass。`;
+      if (writeVal || readVal) {
+        summaryReason = `write=${writeVal || "-"} / read=${readVal || "-"} 不达标（阈值 ${wMin}/${rMin} MB/S）`;
+        actualDesc = `iozone 实测速度不达标：write_rate=${writeVal || "-"}，read_rate=${readVal || "-"}，rewrite_rate=${rewriteVal || "-"}，randomwrite_rate=${randWriteVal || "-"}（要求 >= ${wMin}/${rMin} MB/S），判定 Fail。`;
+      }
+    } else if (step.id === "stress") {
+      stepConfigDesc =
+        stressMode === "count"
+          ? `循环次数 ${loopNum || "1000"} 次`
+          : `运行时长 ${stressMinutes || "60"} ${stressUnit === "hours" ? "小时" : "分钟"}`;
+      const wf = stressStats.writeFail;
+      const rf = stressStats.readFail;
+      const cf = stressStats.checkFail;
+      expectedDesc = `循环压力读写（${stepConfigDesc}）全程无 write/read/check 错误，判定 Pass。`;
+      if (wf + rf + cf > 0) {
+        summaryReason = `压测出现校验/读写失败（writeFail=${wf}, readFail=${rf}, checkFail=${cf}）`;
+        actualDesc = `循环压力读写出现异常：writeFail=${wf}、readFail=${rf}、checkFail=${cf}（writePass=${stressStats.writePass}, readPass=${stressStats.readPass}, checkPass=${stressStats.checkPass}），判定 Fail。`;
+      }
+    } else if (step.id === "reboot") {
+      stepConfigDesc =
+        rebootMode === "count"
+          ? `重启次数 ${rebootCount || "10"} 次，启动超时 ${bootTimeoutSec || "600"}s`
+          : `重启时长 ${rebootHours || "1"} ${rebootUnit === "hours" ? "小时" : "分钟"}，启动超时 ${bootTimeoutSec || "600"}s`;
+      expectedDesc = `设备在每次重启后于 ${bootTimeoutSec || "600"}s 内正常启动并恢复 ADB 连接，无卡死或异常重启。`;
+      summaryReason = `重启压测过程中出现启动超时或异常掉线`;
+      actualDesc = `Reboot 测试失败${itemProgress ? `（${itemProgress}）` : ""}，存在启动超时、无法进入系统或设备离线异常。`;
+    } else if (step.id === "rpmb") {
+      stepConfigDesc = `运行时长 ${rpmbMin || "720"} ${rpmbUnit === "hours" ? "小时" : "分钟"}`;
+      expectedDesc = `RPMB 测试（${stepConfigDesc}）持续运行无报错退出，判定 Pass。`;
+      summaryReason = `RPMB 测试中途异常退出或校验失败`;
+      actualDesc = `RPMB 测试未通过${itemProgress ? `（${itemProgress}）` : ""}，测试中途退出或出现错误。`;
+    } else if (step.id === "ota") {
+      stepConfigDesc =
+        otaMode === "count"
+          ? `升级次数 ${otaCount || "500"} 次`
+          : `最大时长 ${otaMaxRun || "1440"} ${otaMaxRunUnit === "hours" ? "小时" : "分钟"}`;
+      expectedDesc = `OTA 升级压测（${stepConfigDesc}）每次升级后正常启动进入系统，无升级失败或卡死。`;
+      summaryReason = `OTA 升级压测过程中出现升级失败或重启异常`;
+      actualDesc = `OTA 升级压测判定 Fail${itemProgress ? `（${itemProgress}）` : ""}，详见附件日志。`;
+    }
+
+    const title = `${titlePrefix} ${step.label}失败：${summaryReason}`;
+    const defaultReporter = feishuUserName.trim();
+    const swVer = swVersion.trim();
+    const descLines = [
+      "【问题概述】",
+      `${step.label} 测试不通过：${summaryReason}`,
+      "",
+      "【复现/测试步骤】",
+      `1. 连接待测设备（SN: ${deviceSn || "未知"}），打开工具箱 eMMC 自动化测试。`,
+      `2. 勾选并执行「${step.label}」${stepConfigDesc ? `（${stepConfigDesc}）` : ""}。`,
+      "3. 观察测试结果与日志判定。",
+      "",
+      "【实际结果】",
+      actualDesc,
+      ...(errorLines.length ? ["关键日志摘录：", ...errorLines.map((l) => `  ${l}`)] : []),
+      "",
+      "【预期结果】",
+      expectedDesc,
+      "",
+      "【环境与关联信息】",
+      `- 引入项目：${projectName || "未指定"}${flowText ? `（OA 流程号：${flowText}）` : ""}`,
+      swVer ? `- 软件版本：${swVer}` : "",
+      `- 设备 SN：${deviceSn || "未知"}`,
+      defaultReporter ? `- 问题提出人：${defaultReporter}` : "",
+      feishuReportUrl ? `- 飞书测试报告：${feishuReportUrl}` : "",
+      "- 完整日志：请查看本缺陷附件中的 .log 文件",
+    ].filter((x) => x !== "");
+
+    setUserPickerField(null);
+    setVersionOpen(false);
+    const defaultAssignee = bugAssignee.trim() || "张旦红";
+    setBugDraft({
+      step: step.id,
+      stepLabel: step.label,
+      title,
+      priority: "P1",
+      assignee: defaultAssignee,
+      assigneeUserKey: "",
+      reporter: defaultReporter,
+      reporterUserKey: "",
+      expectedResult: expectedDesc,
+      actualResult: actualDesc,
+      description: descLines.join("\n"),
+      importProject: projectName,
+      flowNo: flowText,
+      swVersion: swVer,
+      swVersionId: "",
+    });
+    // 异步从设备读取 ro.build.display.id 更新版本展示与描述
+    if (deviceSn && !swVer) {
+      void api
+        .emmcSystemVersion(deviceSn)
+        .then((res) => {
+          const ver = (res.system_version || "").trim();
+          if (!ver) return;
+          setSwVersion(ver);
+          setBugDraft((prev) => {
+            if (!prev || prev.swVersion) return prev;
+            const nextDesc = prev.description.includes("- 软件版本：")
+              ? prev.description
+              : prev.description.replace(
+                  /(- 引入项目：[^\n]*)/,
+                  `$1\n- 软件版本：${ver}`,
+                );
+            return { ...prev, swVersion: ver, description: nextDesc };
+          });
+          // 用构建号预热飞书版本搜索
+          const m = ver.match(/\b(\d{4,6})\b(?:\s+release-keys)?\s*$/);
+          const vq = m ? m[1] : ver;
+          if (vq && !versionSearchCacheRef.current.has(vq.toLowerCase())) {
+            void api
+              .emmcBugVersions(vq)
+              .then((vr) => {
+                const list = vr.versions || [];
+                versionSearchCacheRef.current.set(vq.toLowerCase(), list);
+                const proj = projectName.toLowerCase();
+                const best =
+                  (proj &&
+                    list.find((x) => x.name.toLowerCase().includes(proj))) ||
+                  list[0];
+                if (best) {
+                  setBugDraft((prev) =>
+                    prev && !prev.swVersionId
+                      ? { ...prev, swVersion: best.name, swVersionId: best.id }
+                      : prev,
+                  );
+                }
+              })
+              .catch(() => {});
+          }
+        })
+        .catch(() => {});
+    }
+    // 预热经办人缓存，点击输入框即可秒开候选
+    if (!userSearchCacheRef.current.has(defaultAssignee.toLowerCase())) {
+      void api
+        .emmcBugUsers(defaultAssignee)
+        .then((r) => {
+          userSearchCacheRef.current.set(
+            defaultAssignee.toLowerCase(),
+            r.users || [],
+          );
+        })
+        .catch(() => {});
+    }
+  }
+
+  async function submitBugDraft() {
+    if (!bugDraft || bugBusyStep) return;
+    const draft = bugDraft;
+    if (!draft.title.trim()) {
+      toast.push("缺陷标题不能为空", "err");
+      return;
+    }
+    const assigneeVal = draft.assignee.trim() || "张旦红";
+    setBugAssignee(assigneeVal);
+    try {
+      localStorage.setItem("emmc.bugAssignee", assigneeVal);
+    } catch {}
+
+    setBugBusyStep(draft.step);
+    setStatus(`正在为 ${draft.stepLabel} 创建飞书项目缺陷…`);
+    try {
+      const r = await api.emmcCreateBug({
+        step: draft.step,
+        title: draft.title.trim(),
+        description: draft.description,
+        device_id: deviceSn || "",
+        flow_no: draft.flowNo,
+        import_project: draft.importProject,
+        expected_result: draft.expectedResult.trim(),
+        actual_result: draft.actualResult.trim(),
+        env_info: draft.swVersion.trim() ? `软件版本: ${draft.swVersion.trim()}` : "",
+        sw_version: draft.swVersion.trim(),
+        sw_version_id: draft.swVersionId,
+        assignee: assigneeVal,
+        assignee_user_key: draft.assigneeUserKey,
+        reporter_name: draft.reporter.trim(),
+        reporter_user_key: draft.reporterUserKey,
+        priority: draft.priority,
+        priority_value: PRIORITY_VALUE_MAP[draft.priority] || "option_2",
+      });
+      setBugCreated((prev) => {
+        const next = {
+          ...prev,
+          [draft.step]: { id: r.work_item_id, url: r.issue_url },
+        };
+        const fk = draft.flowNo.trim() || flowNo.trim() || "_default";
+        try {
+          localStorage.setItem(`emmc.bugCreated.${fk}`, JSON.stringify(next));
+        } catch {}
+        return next;
+      });
+      const idText = r.work_item_id ? ` #${r.work_item_id}` : "";
+      const syncText = r.report_written ? "，已写入本地与在线报告" : "";
+      const okMsg = `已在飞书项目创建缺陷${idText}${syncText}`;
+      setStatus(okMsg);
+      toast.push(okMsg, "ok");
+      setBugDraft(null);
+    } catch (e) {
+      const errMsg = `创建飞书项目缺陷失败：${e instanceof Error ? e.message : String(e)}`;
+      setStatus(errMsg);
+      toast.push(errMsg, "err");
+    } finally {
+      setBugBusyStep("");
+    }
+  }
 
   return (
     <div className="tool-panel emmc-panel">
@@ -1479,6 +1890,23 @@ export default function EmmcPanel({
                   飞书在线报告：{shortPath(feishuReportUrl, 44)}
                 </button>
               ) : null}
+              {Object.entries(bugCreated)
+                .filter(([, info]) => Boolean(info?.url))
+                .map(([stepId, info]) => {
+                  const sLabel =
+                    steps.find((x) => x.id === stepId)?.label || stepId;
+                  return (
+                    <button
+                      key={stepId}
+                      type="button"
+                      className="emmc-path-btn emmc-bug-path-btn"
+                      title={`点击在浏览器打开飞书项目缺陷：${info.url}`}
+                      onClick={() => info.url && void openAny(info.url)}
+                    >
+                      飞书缺陷（{sLabel}）：{info.url}
+                    </button>
+                  );
+                })}
             </div>
           </div>
 
@@ -1563,17 +1991,25 @@ export default function EmmcPanel({
                     verdict === "Fail") &&
                   (spTot > 0 || Boolean(itemProgress) || verdict === "running");
                 return (
-                  <label
+                  <div
                     key={s.id}
                     className={`emmc-step${selected[s.id] ? " on" : ""}${
                       verdictClass ? ` result-${verdictClass}` : ""
                     }`}
+                    onClick={() => {
+                      if (editLocked) return;
+                      setSelected((prev) => ({
+                        ...prev,
+                        [s.id]: !prev[s.id],
+                      }));
+                    }}
                   >
                     <span className="emmc-step-idx">{idx + 1}</span>
                     <input
                       type="checkbox"
                       checked={Boolean(selected[s.id])}
                       disabled={editLocked}
+                      onClick={(e) => e.stopPropagation()}
                       onChange={(e) =>
                         setSelected((prev) => ({
                           ...prev,
@@ -1617,22 +2053,70 @@ export default function EmmcPanel({
                         {itemProgress || "进行中"}
                       </span>
                     ) : verdict ? (
-                      <span
-                        className={`emmc-step-verdict is-${verdictClass}`}
-                        title={
-                          itemProgress
-                            ? `${verdict} · ${itemProgress}`
-                            : verdict === "Pass"
-                              ? "该项通过"
-                              : "该项失败"
-                        }
-                      >
-                        {verdict}
-                      </span>
+                      <>
+                        <span
+                          className={`emmc-step-verdict is-${verdictClass}`}
+                          title={
+                            itemProgress
+                              ? `${verdict} · ${itemProgress}`
+                              : verdict === "Pass"
+                                ? "该项通过"
+                                : "该项失败"
+                          }
+                        >
+                          {verdict}
+                        </span>
+                        {verdict === "Fail" ? (
+                          bugCreated[s.id]?.url ? (
+                            <span className="emmc-bug-split">
+                              <button
+                                type="button"
+                                className="emmc-bug-split-link"
+                                title={`查看已创建的飞书项目缺陷 #${bugCreated[s.id]?.id}：${bugCreated[s.id]?.url}`}
+                                onClick={(e) => {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  const u = bugCreated[s.id]?.url;
+                                  if (u) void openAny(u);
+                                }}
+                              >
+                                查看
+                              </button>
+                              <button
+                                type="button"
+                                className="emmc-bug-split-add"
+                                disabled={bugBusyStep === s.id}
+                                title={`为 ${s.label} 再提一个新 Bug`}
+                                onClick={(e) => {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  openBugModal(s, itemProgress);
+                                }}
+                              >
+                                {bugBusyStep === s.id ? "提交中" : "再提"}
+                              </button>
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              className={`emmc-bug-btn${bugCreated[s.id] ? " is-done" : ""}`}
+                              disabled={bugBusyStep === s.id}
+                              title="一键在飞书项目创建缺陷"
+                              onClick={(e) => {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                openBugModal(s, itemProgress);
+                              }}
+                            >
+                              {bugBusyStep === s.id ? "提交中..." : "提 Bug"}
+                            </button>
+                          )
+                        ) : null}
+                      </>
                     ) : (
                       <span className="emmc-step-verdict is-idle">—</span>
                     )}
-                  </label>
+                  </div>
                 );
               })}
             </div>
@@ -2445,6 +2929,436 @@ export default function EmmcPanel({
             {feishuMsg ? <span className="emmc-hint">{feishuMsg}</span> : null}
           </div>
         </div>
+      </Modal>
+
+      <Modal
+        open={Boolean(bugDraft)}
+        size="lg"
+        onClose={() => {
+          if (!bugBusyStep) setBugDraft(null);
+        }}
+        title={`确认创建飞书项目缺陷 · ${bugDraft?.stepLabel || ""}`}
+        footer={
+          <>
+            <Button
+              disabled={Boolean(bugBusyStep)}
+              onClick={() => setBugDraft(null)}
+            >
+              取消
+            </Button>
+            <Button
+              variant="primary"
+              disabled={Boolean(bugBusyStep)}
+              loading={Boolean(bugBusyStep)}
+              onClick={() => void submitBugDraft()}
+            >
+              {bugBusyStep ? "正在提单..." : "确认提 Bug"}
+            </Button>
+          </>
+        }
+      >
+        {bugDraft ? (
+          <div className="emmc-bug-modal-body">
+            <div className="emmc-bug-context">
+              <span className="emmc-bug-ctx-pill is-fail">
+                Fail · {bugDraft.stepLabel}
+              </span>
+              <span className="emmc-bug-ctx-pill">
+                设备：{deviceSn || "—"}
+              </span>
+              <span className="emmc-bug-ctx-pill">
+                项目：{bugDraft.importProject || "未指定"}
+              </span>
+              <span className="emmc-bug-ctx-pill">
+                流程：{bugDraft.flowNo || "—"}
+              </span>
+              <span className="emmc-bug-ctx-pill">
+                版本：{bugDraft.swVersion || "—"}
+              </span>
+              <span className="emmc-bug-ctx-pill is-attach">
+                {bugDraft.flowNo
+                  ? "附件：自动上传对应 .log"
+                  : "附件：无流程日志"}
+              </span>
+            </div>
+
+            <div className="emmc-bug-section">
+              <div className="emmc-bug-row-title">
+                <label className="emmc-param emmc-param-wide">
+                  <span>缺陷标题</span>
+                  <input
+                    className="field"
+                    value={bugDraft.title}
+                    onChange={(e) =>
+                      setBugDraft((prev) =>
+                        prev ? { ...prev, title: e.target.value } : prev,
+                      )
+                    }
+                  />
+                </label>
+                <label className="emmc-param">
+                  <span>优先级</span>
+                  <select
+                    className="field"
+                    value={bugDraft.priority}
+                    onChange={(e) =>
+                      setBugDraft((prev) =>
+                        prev
+                          ? {
+                              ...prev,
+                              priority: e.target.value as
+                                | "P0"
+                                | "P1"
+                                | "P2"
+                                | "P3",
+                            }
+                          : prev,
+                      )
+                    }
+                  >
+                    <option value="P0">P0 · 紧急</option>
+                    <option value="P1">P1 · 高</option>
+                    <option value="P2">P2 · 中</option>
+                    <option value="P3">P3 · 低</option>
+                  </select>
+                </label>
+              </div>
+
+              <div className="emmc-header-grid emmc-bug-modal-grid">
+                <div className="emmc-param">
+                  <span className="emmc-bug-label-row">
+                    <span>经办人</span>
+                    {bugDraft.assigneeUserKey ? (
+                      <em className="emmc-bug-matched">已选定</em>
+                    ) : null}
+                  </span>
+                  <div className="emmc-bug-assignee-box is-modal">
+                    <input
+                      className="field"
+                      value={bugDraft.assignee}
+                      placeholder="搜索姓名或邮箱"
+                      onFocus={() => {
+                        if (bugDraft.assignee.trim()) {
+                          searchBugUsers("assignee", bugDraft.assignee, true);
+                        }
+                      }}
+                      onChange={(e) => {
+                        const v = e.target.value;
+                        setBugDraft((prev) =>
+                          prev
+                            ? { ...prev, assignee: v, assigneeUserKey: "" }
+                            : prev,
+                        );
+                        searchBugUsers("assignee", v);
+                      }}
+                      onBlur={() => {
+                        window.setTimeout(
+                          () =>
+                            setUserPickerField((cur) =>
+                              cur === "assignee" ? null : cur,
+                            ),
+                          180,
+                        );
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          searchBugUsers("assignee", bugDraft.assignee, true);
+                        } else if (e.key === "Escape") {
+                          setUserPickerField(null);
+                        }
+                      }}
+                    />
+                    <Button
+                      size="sm"
+                      disabled={userSearching || !bugDraft.assignee.trim()}
+                      loading={userSearching && userPickerField === "assignee"}
+                      onClick={() =>
+                        searchBugUsers("assignee", bugDraft.assignee, true)
+                      }
+                    >
+                      查找
+                    </Button>
+                    {userPickerField === "assignee" ? (
+                      <div className="emmc-assignee-drop is-down" role="listbox">
+                        {userHits.length ? (
+                          userHits.map((u) => (
+                            <button
+                              key={u.user_key}
+                              type="button"
+                              className="emmc-assignee-opt"
+                              onMouseDown={(e) => {
+                                e.preventDefault();
+                                const picked = u.name || u.email || u.user_key;
+                                setBugDraft((prev) =>
+                                  prev
+                                    ? {
+                                        ...prev,
+                                        assignee: picked,
+                                        assigneeUserKey: u.user_key,
+                                      }
+                                    : prev,
+                                );
+                                setUserPickerField(null);
+                              }}
+                            >
+                              <span className="emmc-assignee-name">
+                                {u.name || u.user_key}
+                              </span>
+                              {u.email ? (
+                                <span className="emmc-assignee-mail">
+                                  {u.email}
+                                </span>
+                              ) : null}
+                            </button>
+                          ))
+                        ) : (
+                          <div className="emmc-assignee-empty">
+                            {userSearching ? "搜索中…" : "未找到匹配成员"}
+                          </div>
+                        )}
+                      </div>
+                    ) : null}
+                  </div>
+                </div>
+
+                <div className="emmc-param">
+                  <span className="emmc-bug-label-row">
+                    <span>问题提出人（报告人）</span>
+                    {bugDraft.reporterUserKey ? (
+                      <em className="emmc-bug-matched">已选定</em>
+                    ) : null}
+                  </span>
+                  <div className="emmc-bug-assignee-box is-modal">
+                    <input
+                      className="field"
+                      value={bugDraft.reporter}
+                      placeholder={
+                        feishuUserOpenId
+                          ? "默认当前飞书登录人"
+                          : "输入姓名或邮箱搜索"
+                      }
+                      onFocus={() => {
+                        if (bugDraft.reporter.trim()) {
+                          searchBugUsers("reporter", bugDraft.reporter, true);
+                        }
+                      }}
+                      onChange={(e) => {
+                        const v = e.target.value;
+                        setBugDraft((prev) =>
+                          prev
+                            ? { ...prev, reporter: v, reporterUserKey: "" }
+                            : prev,
+                        );
+                        searchBugUsers("reporter", v);
+                      }}
+                      onBlur={() => {
+                        window.setTimeout(
+                          () =>
+                            setUserPickerField((cur) =>
+                              cur === "reporter" ? null : cur,
+                            ),
+                          180,
+                        );
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          searchBugUsers("reporter", bugDraft.reporter, true);
+                        } else if (e.key === "Escape") {
+                          setUserPickerField(null);
+                        }
+                      }}
+                    />
+                    <Button
+                      size="sm"
+                      disabled={userSearching || !bugDraft.reporter.trim()}
+                      loading={userSearching && userPickerField === "reporter"}
+                      onClick={() =>
+                        searchBugUsers("reporter", bugDraft.reporter, true)
+                      }
+                    >
+                      查找
+                    </Button>
+                    {userPickerField === "reporter" ? (
+                      <div className="emmc-assignee-drop is-down" role="listbox">
+                        {userHits.length ? (
+                          userHits.map((u) => (
+                            <button
+                              key={u.user_key}
+                              type="button"
+                              className="emmc-assignee-opt"
+                              onMouseDown={(e) => {
+                                e.preventDefault();
+                                const picked = u.name || u.email || u.user_key;
+                                setBugDraft((prev) =>
+                                  prev
+                                    ? {
+                                        ...prev,
+                                        reporter: picked,
+                                        reporterUserKey: u.user_key,
+                                      }
+                                    : prev,
+                                );
+                                setUserPickerField(null);
+                              }}
+                            >
+                              <span className="emmc-assignee-name">
+                                {u.name || u.user_key}
+                              </span>
+                              {u.email ? (
+                                <span className="emmc-assignee-mail">
+                                  {u.email}
+                                </span>
+                              ) : null}
+                            </button>
+                          ))
+                        ) : (
+                          <div className="emmc-assignee-empty">
+                            {userSearching ? "搜索中…" : "未找到匹配成员"}
+                          </div>
+                        )}
+                      </div>
+                    ) : null}
+                  </div>
+                </div>
+                <div className="emmc-param emmc-param-wide">
+                  <span className="emmc-bug-label-row">
+                    <span>发现问题软件版本（可输入构建号或项目名搜索）</span>
+                    {bugDraft.swVersionId ? (
+                      <em className="emmc-bug-matched">已选定</em>
+                    ) : null}
+                  </span>
+                  <div className="emmc-bug-assignee-box is-modal">
+                    <input
+                      className="field"
+                      value={bugDraft.swVersion}
+                      placeholder="输入构建号（如 11507）或版本名搜索"
+                      onFocus={() => {
+                        const kw =
+                          bugDraft.swVersion.match(/\b(\d{4,6})\b(?:\s+release-keys)?\s*$/)?.[1] ||
+                          bugDraft.swVersion.trim();
+                        if (kw) searchBugVersions(kw, true);
+                      }}
+                      onChange={(e) => {
+                        const v = e.target.value;
+                        setBugDraft((prev) =>
+                          prev
+                            ? { ...prev, swVersion: v, swVersionId: "" }
+                            : prev,
+                        );
+                        searchBugVersions(v);
+                      }}
+                      onBlur={() => {
+                        window.setTimeout(() => setVersionOpen(false), 180);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          searchBugVersions(bugDraft.swVersion, true);
+                        } else if (e.key === "Escape") {
+                          setVersionOpen(false);
+                        }
+                      }}
+                    />
+                    <Button
+                      size="sm"
+                      disabled={versionSearching || !bugDraft.swVersion.trim()}
+                      loading={versionSearching}
+                      onClick={() =>
+                        searchBugVersions(bugDraft.swVersion, true)
+                      }
+                    >
+                      查找
+                    </Button>
+                    {versionOpen ? (
+                      <div className="emmc-assignee-drop is-down" role="listbox">
+                        {versionHits.length ? (
+                          versionHits.map((v) => (
+                            <button
+                              key={v.id}
+                              type="button"
+                              className="emmc-assignee-opt"
+                              onMouseDown={(e) => {
+                                e.preventDefault();
+                                setBugDraft((prev) =>
+                                  prev
+                                    ? {
+                                        ...prev,
+                                        swVersion: v.name,
+                                        swVersionId: v.id,
+                                      }
+                                    : prev,
+                                );
+                                setVersionOpen(false);
+                              }}
+                            >
+                              <span className="emmc-assignee-name">
+                                {v.name}
+                              </span>
+                            </button>
+                          ))
+                        ) : (
+                          <div className="emmc-assignee-empty">
+                            {versionSearching ? "搜索中…" : "未找到匹配版本"}
+                          </div>
+                        )}
+                      </div>
+                    ) : null}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div className="emmc-bug-section">
+              <div className="emmc-header-grid emmc-bug-modal-grid">
+                <label className="emmc-param">
+                  <span>实际结果</span>
+                  <input
+                    className="field"
+                    value={bugDraft.actualResult}
+                    onChange={(e) =>
+                      setBugDraft((prev) =>
+                        prev ? { ...prev, actualResult: e.target.value } : prev,
+                      )
+                    }
+                  />
+                </label>
+                <label className="emmc-param">
+                  <span>预期结果</span>
+                  <input
+                    className="field"
+                    value={bugDraft.expectedResult}
+                    onChange={(e) =>
+                      setBugDraft((prev) =>
+                        prev
+                          ? { ...prev, expectedResult: e.target.value }
+                          : prev,
+                      )
+                    }
+                  />
+                </label>
+                <label className="emmc-param emmc-param-wide">
+                  <span>详细描述 &amp; 日志摘要</span>
+                  <textarea
+                    className="field emmc-bug-textarea"
+                    rows={6}
+                    value={bugDraft.description}
+                    onChange={(e) =>
+                      setBugDraft((prev) =>
+                        prev ? { ...prev, description: e.target.value } : prev,
+                      )
+                    }
+                  />
+                </label>
+              </div>
+            </div>
+
+            <div className="emmc-bug-modal-tip">
+              提交后将自动关联飞书项目并回写本地与在线报告「对应的Jira链接」。
+            </div>
+          </div>
+        ) : null}
       </Modal>
     </div>
   );

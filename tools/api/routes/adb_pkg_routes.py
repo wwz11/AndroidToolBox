@@ -32,6 +32,7 @@ from tools.adb_tools.core import (
     adb_uninstall_package,
 )
 from tools.adb_tools.heavy import adb_heavy_op
+from tools.adb_tools.pkg_ops import adb_packages_storage
 from tools.api.deps import require_sn as _require_sn
 
 router = APIRouter()
@@ -103,6 +104,20 @@ def packages(
         "packages": pkgs,
         "count": len(pkgs),
         "scope": "third" if kind in ("third", "3", "-3") else "system" if kind in ("system", "s", "-s") else "all",
+    }
+
+
+@router.get("/packages/storage")
+def packages_storage(device: str = Query(...)) -> dict:
+    """查询设备各已安装应用的存储占用（应用大小 + 数据 + 缓存，单位字节）。"""
+    sn = _require_sn(device)
+    try:
+        storage = adb_packages_storage(sn)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return {
+        "device": sn,
+        "storage": storage,
     }
 
 
