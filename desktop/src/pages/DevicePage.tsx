@@ -4,6 +4,7 @@ import { syncSessionActivities } from "../activity";
 import { patchAppPrefs, readAppPrefs, subscribeAppPrefs } from "../appPrefs";
 import DevicePickSelect from "../components/DevicePickSelect";
 import DeviceSessionChips from "../components/DeviceSessionChips";
+import BugReportPanel from "../panels/adb/BugReportPanel";
 import { useToast } from "../components/toast";
 import { shortSn } from "../deviceSessions";
 import { toErrorMessage } from "../errors";
@@ -23,7 +24,7 @@ const ADB_SUB_TABS: { key: AdbTab; label: string }[] = [
   { key: "files", label: "文件" },
 ];
 
-const OTHER_SUB_TABS = ["遥控", "键值判断"] as const;
+const OTHER_SUB_TABS = ["遥控", "键值判断", "AI 提 Bug"] as const;
 
 type SubTab =
   | (typeof ADB_SUB_TABS)[number]["label"]
@@ -529,6 +530,28 @@ export default function DevicePage({ pageActive = true }: Props) {
                   deviceOnline={roster.onlineSet.has(active.sn)}
                 />
               ) : null}
+            </div>
+            <div
+              className={subTab === "AI 提 Bug" ? "session-stack" : "session-stack hidden"}
+            >
+              {sessions.sessions
+                .filter((s) => !s.placeholder)
+                .map((s) => (
+                  <div
+                    key={s.id}
+                    className={
+                      s.id === sessions.activeId
+                        ? "session-stack-item"
+                        : "session-stack-item hidden"
+                    }
+                  >
+                    <BugReportPanel
+                      deviceSn={s.sn}
+                      active={pageActive && s.id === sessions.activeId && subTab === "AI 提 Bug"}
+                      deviceOnline={roster.onlineSet.has(s.sn)}
+                    />
+                  </div>
+                ))}
             </div>
           </>
         )}

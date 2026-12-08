@@ -14,6 +14,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from tools.api.routes import (
     adb,
+    adb_bug_routes,
     adb_ops,
     adb_stream,
     emmc_api,
@@ -120,6 +121,7 @@ def create_app() -> FastAPI:
     app.include_router(health.router)
     app.include_router(adb.router, prefix="/adb", tags=["adb"])
     app.include_router(adb_ops.router, prefix="/adb/device", tags=["adb-ops"])
+    app.include_router(adb_bug_routes.router, prefix="/adb/device", tags=["adb-bug"])
     app.include_router(adb_stream.router, prefix="/adb/device", tags=["adb-stream"])
     app.include_router(monkey_api.router, prefix="/adb/device", tags=["monkey"])
     app.include_router(keycheck_api.router, prefix="/adb/device", tags=["keycheck"])

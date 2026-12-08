@@ -215,6 +215,19 @@ export default function EmmcPanel({
   const feishuPopupRef = useRef<Window | null>(null);
   const [stepResults, setStepResults] = useState<Record<string, string>>({});
   const [bugBusyStep, setBugBusyStep] = useState("");
+  const [bugSubmitSec, setBugSubmitSec] = useState(0);
+
+  useEffect(() => {
+    if (!bugBusyStep) {
+      setBugSubmitSec(0);
+      return;
+    }
+    setBugSubmitSec(0);
+    const timer = window.setInterval(() => {
+      setBugSubmitSec((s) => s + 1);
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [bugBusyStep]);
   const [bugAssignee, setBugAssignee] = useState(() => {
     try {
       const saved = localStorage.getItem("emmc.bugAssignee") || "";
@@ -1690,6 +1703,8 @@ export default function EmmcPanel({
       localStorage.setItem("emmc.bugAssignee", assigneeVal);
     } catch {}
 
+    setUserPickerField(null);
+    setVersionOpen(false);
     setBugBusyStep(draft.step);
     setStatus(`正在为 ${draft.stepLabel} 创建飞书项目缺陷…`);
     try {
@@ -2934,9 +2949,8 @@ export default function EmmcPanel({
       <Modal
         open={Boolean(bugDraft)}
         size="lg"
-        onClose={() => {
-          if (!bugBusyStep) setBugDraft(null);
-        }}
+        dismissOnBackdrop={!bugBusyStep}
+        onClose={bugBusyStep ? undefined : () => setBugDraft(null)}
         title={`确认创建飞书项目缺陷 · ${bugDraft?.stepLabel || ""}`}
         footer={
           <>
@@ -2952,13 +2966,35 @@ export default function EmmcPanel({
               loading={Boolean(bugBusyStep)}
               onClick={() => void submitBugDraft()}
             >
-              {bugBusyStep ? "正在提单..." : "确认提 Bug"}
+              {bugBusyStep ? `正在提单 (${bugSubmitSec}s)...` : "确认提 Bug"}
             </Button>
           </>
         }
       >
         {bugDraft ? (
           <div className="emmc-bug-modal-body">
+            {bugBusyStep ? (
+              <div
+                className="emmc-bug-submitting-banner"
+                role="status"
+                aria-live="polite"
+              >
+                <span className="emmc-bug-spinner" aria-hidden="true" />
+                <div className="emmc-bug-submitting-text">
+                  <strong>
+                    {bugSubmitSec < 3
+                      ? "正在创建飞书项目缺陷…"
+                      : bugSubmitSec < 7
+                        ? "正在上传 .log 日志附件…"
+                        : "正在回写本地与飞书在线报告…"}
+                  </strong>
+                  <span>
+                    已耗时 {bugSubmitSec}s，提交过程中已锁定表单内容，请稍候
+                  </span>
+                </div>
+              </div>
+            ) : null}
+
             <div className="emmc-bug-context">
               <span className="emmc-bug-ctx-pill is-fail">
                 Fail · {bugDraft.stepLabel}
@@ -2982,6 +3018,10 @@ export default function EmmcPanel({
               </span>
             </div>
 
+            <fieldset
+              className="emmc-bug-fieldset"
+              disabled={Boolean(bugBusyStep)}
+            >
             <div className="emmc-bug-section">
               <div className="emmc-bug-row-title">
                 <label className="emmc-param emmc-param-wide">
@@ -3353,6 +3393,7 @@ export default function EmmcPanel({
                 </label>
               </div>
             </div>
+            </fieldset>
 
             <div className="emmc-bug-modal-tip">
               提交后将自动关联飞书项目并回写本地与在线报告「对应的Jira链接」。

@@ -1400,6 +1400,7 @@ export const api = {
     reporter_user_key?: string;
     priority?: string;
     priority_value?: string;
+    reproducibility?: string;
     project_key?: string;
   }) =>
     request<{
@@ -1431,6 +1432,165 @@ export const api = {
         name: string;
       }>;
     }>(`/emmc/bug/versions${q({ q: qText.trim() })}`, { timeoutMs: 15_000 }),
+  adbBugCliStatus: (cliCmd = "", skillPath = "") =>
+    request<{
+      ok: boolean;
+      cli_available: boolean;
+      cli_path: string;
+      cli_kind: string;
+      skill_path: string;
+      skill_exists: boolean;
+    }>(`/adb/device/bug/cli-status${q({ cli_cmd: cliCmd, skill_path: skillPath })}`, {
+      timeoutMs: 8000,
+    }),
+  adbBugCliInstall: () =>
+    request<{
+      ok: boolean;
+      cli_available: boolean;
+      cli_path: string;
+      cli_kind: string;
+      output?: string;
+    }>("/adb/device/bug/cli-install", {
+      method: "POST",
+      timeoutMs: 185_000,
+    }),
+  adbBugCliLogin: (cliCmd = "") =>
+    request<{ ok: boolean; cli_path: string }>(
+      `/adb/device/bug/cli-login${q({ cli_cmd: cliCmd })}`,
+      { method: "POST", timeoutMs: 8000 },
+    ),
+  adbBugModels: (cliCmd = "") =>
+    request<{
+      ok: boolean;
+      models: Array<{ id: string; name: string }>;
+      error?: string;
+    }>(`/adb/device/bug/models${q({ cli_cmd: cliCmd })}`, {
+      timeoutMs: 18_000,
+    }),
+  adbBugScreenshotBlob: async (path: string): Promise<Blob> => {
+    const token = apiToken();
+    const res = await fetch(
+      `${apiBase()}/adb/device/bug/screenshot${q({ path })}`,
+      {
+        headers: token ? { "X-Toolbox-Token": token } : undefined,
+      },
+    );
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res.blob();
+  },
+  adbBugAnalyze: (body: {
+    device_id: string;
+    user_desc: string;
+    package_name?: string;
+    skip_bugreport?: boolean;
+    cli_cmd?: string;
+    model?: string;
+    skill_path?: string;
+    mode?: "auto" | "cli" | "cloud" | "builtin";
+  }) =>
+    request<{
+      ok: boolean;
+      cli_used: string;
+      fallback_reason?: string;
+      out_dir: string;
+      bugreport_status?: "running" | "done" | "failed" | "skipped";
+      attachment_path: string;
+      matched_project?: { id: string; name: string } | null;
+      matched_engineer?: { user_key: string; name: string; email?: string } | null;
+      matched_version?: { id: string; name: string } | null;
+      files: {
+        logcat?: string;
+        events_log?: string;
+        bugreport?: string;
+        screenshot?: string;
+        window_dump?: string;
+      };
+      draft: {
+        title: string;
+        priority: "P0" | "P1" | "P2" | "P3";
+        priority_reason?: string;
+        reproducibility?: string;
+        reproducibility_reason?: string;
+        severity?: string;
+        module?: string;
+        package_name?: string;
+        sw_version?: string;
+        expected_result: string;
+        actual_result: string;
+        description: string;
+        summary?: string;
+      };
+    }>("/adb/device/bug/analyze", {
+      method: "POST",
+      body: JSON.stringify(body),
+      timeoutMs: body.skip_bugreport === false ? 360_000 : 240_000,
+    }),
+  adbBugProjects: (params: {
+    q?: string;
+    device?: string;
+    sw_version?: string;
+  }) =>
+    request<{
+      ok: boolean;
+      project?: { id: string; name: string } | null;
+      software_engineer?: { user_key: string; name: string; email?: string } | null;
+      version?: { id: string; name: string } | null;
+      projects: Array<{
+        id: string;
+        name: string;
+        software_engineer?: { user_key: string; name: string; email?: string } | null;
+      }>;
+    }>(`/adb/device/bug/projects${q(params)}`, { timeoutMs: 22_000 }),
+  adbBugreportStatus: (outDir: string) =>
+    request<{
+      ok: boolean;
+      status: "running" | "done" | "failed" | "skipped";
+      attachment_path: string;
+      size_bytes: number;
+      error?: string;
+    }>(`/adb/device/bug/bugreport-status${q({ out_dir: outDir })}`, {
+      timeoutMs: 8000,
+    }),
+  adbBugOpenDir: (outDir: string) =>
+    request<{ ok: boolean; path: string }>(
+      `/adb/device/bug/open-dir${q({ out_dir: outDir })}`,
+      { method: "POST", timeoutMs: 8000 },
+    ),
+  adbBugSubmit: (body: {
+    device_id?: string;
+    title: string;
+    description?: string;
+    expected_result?: string;
+    actual_result?: string;
+    import_project?: string;
+    sw_version?: string;
+    sw_version_id?: string;
+    assignee?: string;
+    assignee_user_key?: string;
+    reporter_name?: string;
+    reporter_user_key?: string;
+    priority?: string;
+    priority_value?: string;
+    reproducibility?: string;
+    project_key?: string;
+    attachment_path?: string;
+    logcat_path?: string;
+    screenshot_path?: string;
+    extra_attachments?: string[];
+  }) =>
+    request<{
+      ok: boolean;
+      work_item_id?: string | number | null;
+      issue_url?: string;
+      attachment_uploaded?: boolean;
+      logcat_uploaded?: boolean;
+      screenshot_uploaded?: boolean;
+      extra_uploaded?: string[];
+    }>("/adb/device/bug/submit", {
+      method: "POST",
+      body: JSON.stringify(body),
+      timeoutMs: 60_000,
+    }),
   emmcAgentStatus: (device: string) =>
     request<{
       installed: boolean;
