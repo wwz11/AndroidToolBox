@@ -1113,6 +1113,38 @@ export const api = {
         out_dir: outDir || "",
       }),
     }),
+  localCacheStats: () =>
+    request<{
+      ok: boolean;
+      temp_bytes: number;
+      temp_mb: number;
+      temp_items: number;
+      logs_bytes: number;
+      logs_mb: number;
+      total_bytes: number;
+      total_mb: number;
+    }>("/local/cache/stats"),
+  localCacheClean: (opts?: {
+    clean_temp?: boolean;
+    clean_logs?: boolean;
+    clean_memory?: boolean;
+  }) =>
+    request<{
+      ok: boolean;
+      freed_bytes: number;
+      freed_mb: number;
+      removed_items: number;
+      gc_collected: number;
+      stats: {
+        temp_mb: number;
+        temp_items: number;
+        logs_mb: number;
+        total_mb: number;
+      };
+    }>("/local/cache/clean", {
+      method: "POST",
+      body: JSON.stringify(opts || {}),
+    }),
 
   serialPorts: () =>
     request<{ available: boolean; ports: string[]; baud_presets: number[] }>(

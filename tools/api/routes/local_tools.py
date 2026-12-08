@@ -284,3 +284,139 @@ def logs_clean(body: LogCleanBody | None = None) -> dict:
 
     b = body or LogCleanBody()
     return cleanup_expired_logs(max_days=b.max_days, max_total_mb=b.max_total_mb)
+
+
+def _path_size_bytes(p: Path) -> int:
+    if p.is_file():
+        try:
+            return p.stat().st_size
+        except OSError:
+            return 0
+    total = 0
+    try:
+        for f in p.rglob("*"):
+            if f.is_file():
+                try:
+                    total += f.stat().st_size
+                except OSError:
+                    pass
+    except OSError:
+        pass
+    return total
+
+
+def _collect_temp_cache_entries() -> list[Path]:
+    root = Path(tempfile.gettempdir())
+    entries: list[Path] = []
+    try:
+        for p in root.iterdir():
+            name = p.name
+            if name.startswith("adb_bug_capture_") or name.startswith("toolbox_"):
+                entries.append(p)
+    except OSError:
+        pass
+    return entries
+
+
+@router.get("/cache/stats")
+def cache_stats() -> dict:
+    """统计工具临时采集缓存与运行日志占用空间。"""
+    from tools.log_manager import get_logs_stats
+
+    entries = _collect_temp_cache_entries()
+    temp_bytes = sum(_path_size_bytes(p) for p in entries)
+    logs_info = get_logs_stats()
+    logs_bytes = int(logs_info.get("total_bytes") or 0)
+    total_bytes = temp_bytes + logs_bytes
+    return {
+        "ok": True,
+        "temp_bytes": temp_bytes,
+        "temp_mb": round(temp_bytes / (1024 * 1024), 2),
+        "temp_items": len(entries),
+        "logs_bytes": logs_bytes,
+        "logs_mb": round(logs_bytes / (1024 * 1024), 2),
+        "total_bytes": total_bytes,
+        "total_mb": round(total_bytes / (1024 * 1024), 2),
+    }
+
+
+class CacheCleanBody(BaseModel):
+    clean_temp: bool = True
+    clean_logs: bool = True
+    clean_memory: bool = True
+
+
+@router.post("/cache/clean")
+def cache_clean(body: CacheCleanBody | None = None) -> dict:
+    """清理临时采集缓存、过期日志并执行内存回收。"""
+    import gc
+    import shutil
+
+    from tools.log_manager import cleanup_expired_logs
+
+    b = body or CacheCleanBody()
+    active_dirs: set[str] = set()
+    try:
+        from tools.api.routes import adb_bug_routes
+
+        with adb_bug_routes._BUGREPORT_LOCK:
+            if b.clean_memory:
+                done_keys = [
+                    k
+                    for k, v in adb_bug_routes._BUGREPORT_JOBS.items()
+                    if str(v.get("status") or "") != "running"
+                ]
+                for k in done_keys:
+                    adb_bug_routes._BUGREPORT_JOBS.pop(k, None)
+            active_dirs = {
+                str(Path(k).resolve())
+                for k in adb_bug_routes._BUGREPORT_JOBS.keys()
+            }
+    except Exception:
+        pass
+
+    if b.clean_memory:
+        try:
+            from tools.api.routes import adb as adb_routes
+
+            cache_obj = getattr(adb_routes, "_CACHE", None)
+            if isinstance(cache_obj, dict):
+                cache_obj.clear()
+        except Exception:
+            pass
+
+    freed_bytes = 0
+    removed_items = 0
+    if b.clean_temp:
+        for entry in _collect_temp_cache_entries():
+            try:
+                if str(entry.resolve()) in active_dirs:
+                    continue
+            except OSError:
+                pass
+            sz = _path_size_bytes(entry)
+            try:
+                if entry.is_dir():
+                    shutil.rmtree(entry, ignore_errors=False)
+                else:
+                    entry.unlink(missing_ok=True)
+                freed_bytes += sz
+                removed_items += 1
+            except OSError:
+                pass
+
+    if b.clean_logs:
+        log_res = cleanup_expired_logs(max_days=3, max_total_mb=100)
+        freed_bytes += int(log_res.get("removed_bytes") or 0)
+        removed_items += int(log_res.get("removed_files") or 0)
+
+    gc_collected = gc.collect() if b.clean_memory else 0
+    stats = cache_stats()
+    return {
+        "ok": True,
+        "freed_bytes": freed_bytes,
+        "freed_mb": round(freed_bytes / (1024 * 1024), 2),
+        "removed_items": removed_items,
+        "gc_collected": gc_collected,
+        "stats": stats,
+    }

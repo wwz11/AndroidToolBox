@@ -43,5 +43,27 @@ exports.default = async function afterPack(context) {
     console.warn(`[afterPack] copy ${APP_NAME}.ico failed:`, err);
   }
 
+  // 瘦身：仅保留中/英文 Chromium locale，节省 ~39 MB
+  const localesDir = path.join(context.appOutDir, "locales");
+  if (fs.existsSync(localesDir)) {
+    const keepLocales = new Set(["zh-CN.pak", "zh-TW.pak", "en-US.pak"]);
+    let removedBytes = 0;
+    let removedCount = 0;
+    for (const name of fs.readdirSync(localesDir)) {
+      if (!name.endsWith(".pak") || keepLocales.has(name)) continue;
+      const p = path.join(localesDir, name);
+      try {
+        removedBytes += fs.statSync(p).size;
+        fs.unlinkSync(p);
+        removedCount += 1;
+      } catch {}
+    }
+    if (removedCount > 0) {
+      console.log(
+        `[afterPack] trimmed ${removedCount} unused locales (-${(removedBytes / 1024 / 1024).toFixed(1)} MB)`,
+      );
+    }
+  }
+
   console.log(`[afterPack] icon applied: ${exePath}`);
 };

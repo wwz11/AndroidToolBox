@@ -198,7 +198,7 @@ export default function BugReportPanel({
 
   const busy = analyzing || submitting;
 
-  function refreshCliAndModels(cliCmdStr = customCliCmd) {
+  function refreshCliAndModels(cliCmdStr = customCliCmd, fetchModels = true) {
     try {
       localStorage.setItem("adb.bugCliCmd", cliCmdStr.trim());
     } catch {}
@@ -218,6 +218,7 @@ export default function BugReportPanel({
       })
       .finally(() => setCliChecking(false));
 
+    if (!fetchModels) return;
     setModelsLoading(true);
     void api
       .adbBugModels(cliCmdStr.trim())
@@ -265,7 +266,7 @@ export default function BugReportPanel({
 
   useEffect(() => {
     if (!active) return;
-    refreshCliAndModels(customCliCmd);
+    refreshCliAndModels(customCliCmd, false);
     void api
       .emmcFeishuConfig()
       .then((cfg) => {
@@ -600,7 +601,7 @@ export default function BugReportPanel({
             .catch(() => {});
         }
       }
-      toast.push("AI 已完成现场采集与 Bug 草稿生成，请核对所有信息", "ok");
+      toast.push("缺陷草稿已生成，请核对后提交", "ok");
     } catch (e) {
       toast.push(`AI 分析失败：${toErrorMessage(e)}`, "err");
     } finally {
@@ -737,18 +738,18 @@ export default function BugReportPanel({
               onClick={() => setSettingsOpen(true)}
               title={
                 cliStatus?.cli_path ||
-                "点击配置本地 CLI 或切换 n8n 云端 AI"
+                "点击配置本地 AI 或切换云端 AI"
               }
             >
               {cliChecking
                 ? "AI 检测中…"
                 : aiSource === "cloud"
-                  ? "n8n 云端 AI"
+                  ? "云端 AI"
                   : aiSource === "cli"
                     ? `本地 ${cliStatus?.cli_kind || "CLI"}`
                     : cliStatus?.cli_available
                       ? `自动 (${cliStatus.cli_kind})`
-                      : "n8n 云端 AI"}
+                      : "云端 AI"}
             </button>
           </div>
 
@@ -786,17 +787,19 @@ export default function BugReportPanel({
             <div className="emmc-bug-submitting-text">
               <strong>
                 {analyzing
-                  ? busySec < 8
-                    ? "正在采集设备截图、控件树与系统日志…"
-                    : !skipBugreport
-                      ? "后台已同步启动 bugreport 抓取，AI 正在分析日志并生成草稿…"
-                      : "正在通过 AI 模型还原操作步骤并生成 Bug 草稿…"
+                  ? busySec < 6
+                    ? "正在采集设备截图与系统日志…"
+                    : busySec < 16
+                      ? !skipBugreport
+                        ? "正在采集 bugreport 并分析日志…"
+                        : "正在分析操作轨迹与异常日志…"
+                      : "正在生成缺陷报告草稿…"
                   : busySec < 3
-                    ? "正在创建飞书项目缺陷…"
-                    : "正在上传 bugreport / 日志附件到飞书项目…"}
+                    ? "正在提交缺陷至飞书项目…"
+                    : "正在上传日志与截图附件…"}
               </strong>
               <span>
-                已耗时 {busySec}s，当前表单已锁定（可自由切换其他标签查看设备）
+                已耗时 {busySec}s，切换标签页不影响后台执行
               </span>
             </div>
           </div>
@@ -954,7 +957,9 @@ export default function BugReportPanel({
                     onClick={() => void runSkillCliAnalyze()}
                   >
                     {analyzing
-                      ? `AI 分析中 (${busySec}s)...`
+                      ? busySec < 6
+                        ? `采集日志中 (${busySec}s)...`
+                        : `生成草稿中 (${busySec}s)...`
                       : "AI 采集并生成草稿"}
                   </Button>
                 </div>
@@ -1716,10 +1721,10 @@ export default function BugReportPanel({
               }}
             >
               <option value="auto">
-                自动（优先本地 CLI，未装或失败时自动切 n8n 云端网关）
+                智能选择（优先本地，不可用时自动切换云端）
               </option>
-              <option value="cli">仅使用本地 Agent CLI</option>
-              <option value="cloud">仅使用 n8n 云端 AI 网关（跳过本地 CLI）</option>
+              <option value="cli">仅使用本地 AI</option>
+              <option value="cloud">仅使用云端 AI</option>
             </select>
           </label>
 
@@ -1790,7 +1795,7 @@ export default function BugReportPanel({
               <span>
                 {cliStatus?.cli_available
                   ? "分析时将优先使用本地 CLI，支持直接传入设备截图识图并切换模型"
-                  : "未安装时会自动使用 n8n 云端 AI；如需使用本地 CLI 识图与全部模型，可点击下方一键安装"}
+                  : "未安装时会自动使用云端 AI；如需使用本地 CLI 识图与全部模型，可点击下方一键安装"}
               </span>
             </div>
             <div className="bug-cli-guide-actions">

@@ -55,3 +55,4 @@ nsis:
   runAfterFinish: false
 forceCodeSigning: false
 asar: true
+compression: maximum

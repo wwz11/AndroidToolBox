@@ -97,7 +97,7 @@ function Segmented<T extends string>({
 
 const BROWSE_CHIPS = ["/sdcard", "/sdcard/Download", "/data/local/tmp", "/"];
 
-type SubId = "window" | "dirs" | "device" | "serial" | "advanced";
+type SubId = "window" | "dirs" | "device" | "serial" | "advanced" | "cleanup";
 
 const SUBS: { id: SubId; label: string }[] = [
   { id: "window", label: "窗口" },
@@ -105,6 +105,7 @@ const SUBS: { id: SubId; label: string }[] = [
   { id: "device", label: "设备" },
   { id: "serial", label: "串口" },
   { id: "advanced", label: "高级" },
+  { id: "cleanup", label: "清理" },
 ];
 
 /** 关于弹窗内的全局设置 */
@@ -119,6 +120,37 @@ export default function AppSettingsPanel() {
   const [fsTemplateUrl, setFsTemplateUrl] = useState("");
   const [fsBusy, setFsBusy] = useState(false);
   const [fsMsg, setFsMsg] = useState("");
+  const [cacheStats, setCacheStats] = useState<{
+    temp_mb: number;
+    temp_items: number;
+    logs_mb: number;
+    total_mb: number;
+  } | null>(null);
+  const [cacheBusy, setCacheBusy] = useState(false);
+  const [cacheMsg, setCacheMsg] = useState("");
+  const [cleanOpts, setCleanOpts] = useState({
+    clean_temp: true,
+    clean_logs: true,
+    clean_memory: true,
+  });
+
+  function refreshCacheStats() {
+    void api
+      .localCacheStats()
+      .then((res) =>
+        setCacheStats({
+          temp_mb: res.temp_mb,
+          temp_items: res.temp_items,
+          logs_mb: res.logs_mb,
+          total_mb: res.total_mb,
+        }),
+      )
+      .catch(() => {});
+  }
+
+  useEffect(() => {
+    if (sub === "cleanup") refreshCacheStats();
+  }, [sub]);
 
   useEffect(() => {
     let cancelled = false;
@@ -680,6 +712,103 @@ export default function AppSettingsPanel() {
               </Button>
               {fsMsg ? <span className="app-settings-hint">{fsMsg}</span> : null}
             </div>
+          </div>
+        </section>
+      ) : null}
+
+      {sub === "cleanup" ? (
+        <section className="app-settings-section">
+          <div className="app-cleanup-hero">
+            <div className="app-cleanup-metric">
+              <span className="app-cleanup-eyebrow">可清理缓存空间</span>
+              <div className="app-cleanup-size">
+                <strong>
+                  {cacheStats ? `${cacheStats.total_mb.toFixed(2)}` : "--"}
+                </strong>
+                <span>MB</span>
+              </div>
+              <p className="app-cleanup-sub">
+                {cacheStats
+                  ? `含 ${cacheStats.temp_items} 个临时采集目录（${cacheStats.temp_mb.toFixed(2)} MB）与运行日志（${cacheStats.logs_mb.toFixed(2)} MB）`
+                  : "正在统计本地临时目录与运行日志占用…"}
+              </p>
+            </div>
+            <div className="app-cleanup-actions">
+              <Button
+                variant="primary"
+                disabled={
+                  cacheBusy ||
+                  (!cleanOpts.clean_temp &&
+                    !cleanOpts.clean_logs &&
+                    !cleanOpts.clean_memory)
+                }
+                loading={cacheBusy}
+                onClick={() => {
+                  setCacheBusy(true);
+                  setCacheMsg("");
+                  void api
+                    .localCacheClean(cleanOpts)
+                    .then((res) => {
+                      setCacheStats(res.stats);
+                      const parts = [`已释放 ${res.freed_mb} MB`];
+                      if (res.removed_items > 0) {
+                        parts.push(`清理 ${res.removed_items} 项`);
+                      }
+                      if (cleanOpts.clean_memory) {
+                        parts.push(`回收内存对象 ${res.gc_collected} 个`);
+                      }
+                      setCacheMsg(parts.join(" · "));
+                    })
+                    .catch((e) => setCacheMsg(toErrorMessage(e)))
+                    .finally(() => setCacheBusy(false));
+                }}
+              >
+                一键清理
+              </Button>
+              <Button
+                variant="ghost"
+                disabled={cacheBusy}
+                onClick={() => {
+                  setCacheMsg("");
+                  refreshCacheStats();
+                }}
+              >
+                刷新
+              </Button>
+            </div>
+          </div>
+
+          {cacheMsg ? (
+            <div className="app-cleanup-banner" role="status">
+              {cacheMsg}
+            </div>
+          ) : null}
+
+          <div className="app-settings-toggles">
+            <ToggleRow
+              title={`AI 提 Bug 临时采集缓存${cacheStats ? `（${cacheStats.temp_mb.toFixed(2)} MB · ${cacheStats.temp_items} 项）` : ""}`}
+              hint="清理系统临时目录中的截图、Logcat 与 bugreport 残留（自动跳过正在抓取的任务）"
+              checked={cleanOpts.clean_temp}
+              onChange={(v) =>
+                setCleanOpts((prev) => ({ ...prev, clean_temp: v }))
+              }
+            />
+            <ToggleRow
+              title={`历史运行日志${cacheStats ? `（${cacheStats.logs_mb.toFixed(2)} MB）` : ""}`}
+              hint="清理 3 天前的旧日志文件，保留当天正在写入的日志"
+              checked={cleanOpts.clean_logs}
+              onChange={(v) =>
+                setCleanOpts((prev) => ({ ...prev, clean_logs: v }))
+              }
+            />
+            <ToggleRow
+              title="后端内存与接口缓存"
+              hint="清空设备状态响应缓存、已结束任务记录，并立即执行 Python 垃圾回收"
+              checked={cleanOpts.clean_memory}
+              onChange={(v) =>
+                setCleanOpts((prev) => ({ ...prev, clean_memory: v }))
+              }
+            />
           </div>
         </section>
       ) : null}

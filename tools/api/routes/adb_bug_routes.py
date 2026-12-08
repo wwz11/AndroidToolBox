@@ -41,9 +41,31 @@ _BUGREPORT_JOBS: dict[str, dict] = {}
 
 def _no_window_kwargs() -> dict:
     """在 Windows 下隐藏后台子进程的控制台黑窗。"""
+    if os.name != "nt":
+        return {}
+    kwargs: dict = {}
     if hasattr(subprocess, "CREATE_NO_WINDOW"):
-        return {"creationflags": subprocess.CREATE_NO_WINDOW}
-    return {}
+        kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
+    if hasattr(subprocess, "STARTUPINFO"):
+        si = subprocess.STARTUPINFO()
+        si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+        si.wShowWindow = subprocess.SW_HIDE
+        kwargs["startupinfo"] = si
+    return kwargs
+
+
+def _strip_local_paths(text: str, out_dir: Path | None = None) -> str:
+    """去除 AI 正文中带入的本机临时目录路径，仅保留文件名或改为工单附件说明。"""
+    if not text:
+        return ""
+    res = text
+    if out_dir is not None:
+        dir_str = str(out_dir).rstrip("\\/")
+        res = res.replace(dir_str + "\\", "").replace(dir_str + "/", "").replace(dir_str, "")
+    res = re.sub(r"[A-Za-z]:\\[^\s\"'`<>]*?adb_bug_capture_[^\\/\s\"'`<>]+[\\/]", "", res)
+    res = re.sub(r"[A-Za-z]:\\Users\\[^\s\"'`<>]+[\\/]", "", res)
+    res = re.sub(r"^(\s*[-*•]?\s*)附件路径\s*[:：]\s*", r"\1工单附件：", res, flags=re.MULTILINE)
+    return res.strip()
 
 
 def _start_bugreport_async(device_id: str, out_dir: Path) -> None:
@@ -447,17 +469,6 @@ def get_adb_bug_cli_status(cli_cmd: str = "", skill_path: str = "") -> dict:
     """检查本地 Agent CLI 与 report-android-bug Skill 是否可用。"""
     exe_path, cli_kind = _resolve_cli_command(cli_cmd)
     sp = _resolve_skill_path(skill_path)
-    raw_repro = str(draft.get("reproducibility") or "").strip()
-    if "始终" in raw_repro or "100%" in raw_repro or "always" in raw_repro.lower() or "必现" in raw_repro:
-        repro_val = "始终复现 (Always Reproducible) 100%"
-    elif "大概率" in raw_repro or "50%" in raw_repro or "frequent" in raw_repro.lower():
-        repro_val = "大概率复现 (Frequently) >50%"
-    elif "偶现" in raw_repro or "occasional" in raw_repro.lower():
-        repro_val = "偶现 (Occasionally) <50%"
-    elif "仅一次" in raw_repro or "rare" in raw_repro.lower():
-        repro_val = "仅一次 / 难以复现 (Rarely)"
-    else:
-        repro_val = "始终复现 (Always Reproducible) 100%"
 
     return {
         "ok": True,
@@ -501,17 +512,6 @@ def post_adb_bug_cli_install() -> dict:
             status_code=502,
             detail=f"安装 agy CLI 失败（exit={proc.returncode}）：{out_text[:400]}",
         )
-    raw_repro = str(draft.get("reproducibility") or "").strip()
-    if "始终" in raw_repro or "100%" in raw_repro or "always" in raw_repro.lower() or "必现" in raw_repro:
-        repro_val = "始终复现 (Always Reproducible) 100%"
-    elif "大概率" in raw_repro or "50%" in raw_repro or "frequent" in raw_repro.lower():
-        repro_val = "大概率复现 (Frequently) >50%"
-    elif "偶现" in raw_repro or "occasional" in raw_repro.lower():
-        repro_val = "偶现 (Occasionally) <50%"
-    elif "仅一次" in raw_repro or "rare" in raw_repro.lower():
-        repro_val = "仅一次 / 难以复现 (Rarely)"
-    else:
-        repro_val = "始终复现 (Always Reproducible) 100%"
 
     return {
         "ok": True,
@@ -774,7 +774,7 @@ def _build_draft_from_collect_summary(
         f"- {user_desc.strip()}",
         "",
         "【预期结果】",
-        "- 功能正常响应，界面展示与交互符合预期，无异常报错或闪退。",
+        "- 操作后页面应正常跳转并流畅响应，不出现卡死、报错或闪退。",
         "",
         "【环境与关键日志】",
         f"- ROM 版本：{rom_ver or '未知'}",
@@ -785,14 +785,14 @@ def _build_draft_from_collect_summary(
     return {
         "title": title,
         "priority": priority,
-        "priority_reason": f"根据描述及日志异常特征评估为 {priority}（{severity}）",
+        "priority_reason": f"结合报错特征与影响范围，建议设为 {priority}（{severity}）",
         "reproducibility": "始终复现 (Always Reproducible) 100%" if "必现" in user_desc or "每次" in user_desc else ("偶现 (Occasionally) <50%" if "偶现" in user_desc or "偶尔" in user_desc else "大概率复现 (Frequently) >50%"),
-        "reproducibility_reason": "根据用户现象描述关键词初步推断复现概率，请结合实测确认",
+        "reproducibility_reason": "按问题描述里的复现情况初步判断，提交前可再核对一下",
         "severity": severity,
         "module": module_name,
         "package_name": pkg,
         "sw_version": rom_ver,
-        "expected_result": "功能正常响应，界面展示与交互符合预期，无异常报错或闪退。",
+        "expected_result": "操作后页面应正常响应，画面和交互符合预期，无报错或闪退。",
         "actual_result": user_desc.strip(),
         "description": "\n".join(desc_parts),
         "summary": short_desc,
@@ -932,10 +932,10 @@ def _call_n8n_ai_analyze(
         parsed = json.loads(raw) if raw.strip() else {}
         if isinstance(parsed, dict) and parsed.get("ok") and isinstance(parsed.get("draft"), dict):
             return parsed["draft"], ""
-        err = parsed.get("error") if isinstance(parsed, dict) else "n8n AI 未返回有效草稿"
-        return None, str(err or "n8n AI 分析失败")
+        err = parsed.get("error") if isinstance(parsed, dict) else "云端 AI 未返回有效草稿"
+        return None, str(err or "云端 AI 分析失败")
     except Exception as exc:
-        return None, f"调用 n8n 云端 AI 失败: {exc}"
+        return None, f"调用云端 AI 失败: {exc}"
 
 
 def _latest_matching_file(directory: Path, pattern: str) -> Path | None:
@@ -1040,13 +1040,15 @@ def post_adb_bug_analyze(body: AdbBugAnalyzeBody) -> dict:
     xml_for_prompt = _latest_matching_file(out_dir, "window_dump*.xml") or (out_dir / "window_dump.xml")
 
     prompt = (
-        f"请严格遵循 `{skill_file}` 的标准 Bug 报告规范（标题 `[模块] 简明现象描述`，严重程度/优先级参考 `references/severity_guide.md`），"
-        f"结合下方已采集完成的 Android 设备现场与日志轨迹，生成结构化 Bug 报告 JSON。\n"
-        f"重要约束：\n"
-        f"- **严禁凭空编造或臆测复现步骤！** 必须严格依据下方【页面跳转与交互轨迹】、【当前 UI 文本】、设备截图以及【日志错误摘录】还原用户真实经过的页面（Activity/包名）、按键/操作路径和实际报错现象。\n"
-        f"- **严禁在标题、步骤或描述中出现“手机”、“触屏”、“滑屏”等字样**，本产品为 Android TV / 机顶盒，请统一使用“设备”、“机顶盒”或“遥控器操作”。\n"
-        f"- 若某些前置操作或细节在日志与截图中无法确认，请结合用户简述如实描述或标注“待补充”，不要瞎编不存在的按钮或菜单名。\n"
-        f"- 现场脚本已执行完毕，无需再运行 `collect_adb_info.ps1`；若需进一步检索更多上下文，可直接读取 `{logcat_file_for_trace}` 或 `{xml_for_prompt}`。\n\n"
+        f"请你站在资深 Android TV 测试工程师的角度，参考 `{skill_file}` 的规范（标题 `[模块] 简明现象描述`，严重程度/优先级参考 `references/severity_guide.md`），"
+        f"结合下面采集到的设备现场与日志，帮我写一份自然、地道、方便开发直接定位的 Bug 报告 JSON。\n"
+        f"写作要求：\n"
+        f"- **像真人测试同事手写的提单一样自然精炼**，不要有“根据以上信息综合分析”、“功能正常响应，界面展示与交互符合预期”这类生硬模板腔或机翻味；\n"
+        f"- **严禁凭空编造复现步骤！** 请对照【页面跳转与交互轨迹】、【当前 UI 文本】、设备截图与【日志错误摘录】，还原真实经过的页面（Activity/包名）、遥控器操作路径和具体报错。\n"
+        f"- **严禁出现“手机”、“触屏”、“滑屏”等字样**，本产品为 Android TV / 机顶盒，统一用“设备”、“机顶盒”或“遥控器操作”。\n"
+        f"- 日志与截图里看不出来的细节，如实说明或标注“待补充”，不要臆测菜单名。\n"
+        f"- **严禁在标题、步骤或描述中写入本机文件路径**（如 `C:\\Users\\...`、`AppData\\Local\\Temp\\...` 等），附件会随工单自动上传，正文中只需写“见工单附件”或仅保留文件名（如 `logcat_full_xxx.txt`）。\n"
+        f"- 现场脚本已执行完毕，无需再运行 `collect_adb_info.ps1`；需要看更多上下文可直接读取 `{logcat_file_for_trace}` 或 `{xml_for_prompt}`。\n\n"
         f"【目标设备 SN】{body.device_id.strip()}\n"
         f"【用户现象简述】{body.user_desc.strip()}\n\n"
         f"【已采集现场摘要（设备信息 / 焦点 UI 文本 / Activity 任务栈 / logcat -b events / dumpsys input / usagestats / dropbox / Crash 与近期应用日志）】\n"
@@ -1054,19 +1056,19 @@ def post_adb_bug_analyze(body: AdbBugAnalyzeBody) -> dict:
         f"【全量日志中的页面跳转、按键交互轨迹与错误摘录】\n"
         f"{trace_digest or '(未提取到跳转轨迹)'}\n\n"
         f"请仅输出一个符合 JSON Schema 的 JSON 对象：\n"
-        f"- title: `[模块] 简明现象描述`\n"
+        f"- title: `[模块] 简明现象描述`（一眼看懂问题）\n"
         f"- priority: `P0` / `P1` / `P2` / `P3`\n"
-        f"- priority_reason: 一句话说明判定该优先级的依据（结合日志严重程度与影响面）\n"
+        f"- priority_reason: 用一句大白话说清为什么定这个优先级（例如影响哪些核心使用场景、日志报错有多严重）\n"
         f"- reproducibility: 必须从以下 4 项中选其一：`始终复现 (Always Reproducible) 100%`、`大概率复现 (Frequently) >50%`、`偶现 (Occasionally) <50%`、`仅一次 / 难以复现 (Rarely)`\n"
-        f"- reproducibility_reason: 一句话说明判定该复现概率的依据\n"
+        f"- reproducibility_reason: 用一句大白话说明判断依据（结合日志重复度或用户描述）\n"
         f"- severity: `致命` / `严重` / `一般` / `建议`\n"
         f"- module: 所属模块名称\n"
         f"- package_name: 识别到的应用包名\n"
         f"- sw_version: 设备系统构建版本（如 ro.build.display.id）\n"
-        f"- expected_result: 清晰的预期结果\n"
-        f"- actual_result: 结合现象与日志的实际结果（引用真实日志/页面现象）\n"
-        f"- description: 包含【前置条件】【复现步骤】【实际结果】【预期结果】【环境与关键日志（注意脱敏）】的完整结构化正文\n"
-        f"- summary: 一句话问题摘要"
+        f"- expected_result: 贴合当前操作场景的具体预期表现（不要写空泛套话）\n"
+        f"- actual_result: 结合真实操作和日志报错写清实际发生了什么\n"
+        f"- description: 包含【前置条件】【复现步骤】【实际结果】【预期结果】【环境与关键日志（注意脱敏）】的完整正文，条理清晰、语言自然\n"
+        f"- summary: 一句话概括核心问题"
     )
 
     draft: dict | None = None
@@ -1092,9 +1094,9 @@ def post_adb_bug_analyze(body: AdbBugAnalyzeBody) -> dict:
         )
         if n8n_draft:
             draft = n8n_draft
-            cli_used = "n8n-cloud-ai"
+            cli_used = "cloud-ai"
         elif mode == "cloud":
-            raise HTTPException(status_code=502, detail=n8n_err or "n8n 云端 AI 分析失败")
+            raise HTTPException(status_code=502, detail=n8n_err or "云端 AI 分析失败")
         else:
             fallback_reason = f"本机未安装 Agent CLI 且 {n8n_err}，已使用本地采集摘要生成草稿"
             sw_fb, _ = _read_device_system_version(body.device_id)
@@ -1201,9 +1203,9 @@ def post_adb_bug_analyze(body: AdbBugAnalyzeBody) -> dict:
             )
             if n8n_draft:
                 draft = n8n_draft
-                cli_used = "n8n-cloud-ai"
+                cli_used = "cloud-ai"
                 if cli_err_detail:
-                    fallback_reason = f"{cli_err_detail}，已自动切换至 n8n 云端 AI 生成草稿"
+                    fallback_reason = f"{cli_err_detail}，已自动切换至云端 AI 生成草稿"
             else:
                 fallback_reason = f"{cli_err_detail or n8n_err}，已自动使用本地采集摘要生成草稿"
                 sw_fb, _ = _read_device_system_version(body.device_id)
@@ -1311,8 +1313,8 @@ def post_adb_bug_analyze(body: AdbBugAnalyzeBody) -> dict:
             "package_name": str(draft.get("package_name") or body.package_name).strip(),
             "sw_version": sw_version,
             "expected_result": str(draft.get("expected_result") or "").strip(),
-            "actual_result": str(draft.get("actual_result") or "").strip(),
-            "description": str(draft.get("description") or "").strip(),
+            "actual_result": _strip_local_paths(str(draft.get("actual_result") or "").strip(), out_dir),
+            "description": _strip_local_paths(str(draft.get("description") or "").strip(), out_dir),
             "summary": str(draft.get("summary") or "").strip(),
         },
     }
@@ -1385,10 +1387,10 @@ def post_adb_bug_submit(body: AdbBugSubmitBody) -> dict:
         err_body = exc.read().decode("utf-8", errors="replace") if exc.fp else ""
         raise HTTPException(
             status_code=502,
-            detail=f"n8n Webhook 返回 HTTP {exc.code}: {err_body or exc.reason}",
+            detail=f"提单服务返回 HTTP {exc.code}: {err_body or exc.reason}",
         ) from exc
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"调用 n8n Webhook 失败: {exc}") from exc
+        raise HTTPException(status_code=502, detail=f"调用提单服务失败: {exc}") from exc
 
     try:
         parsed = json.loads(raw) if raw.strip() else {}
@@ -1405,7 +1407,7 @@ def post_adb_bug_submit(body: AdbBugSubmitBody) -> dict:
     if not work_item_id:
         raise HTTPException(
             status_code=502,
-            detail="飞书项目未返回有效缺陷 ID，请检查 n8n 执行日志",
+            detail="飞书项目未返回有效缺陷 ID，请检查提单服务执行日志",
         )
 
     issue_url = f"https://project.feishu.cn/project_management_new/issue01/detail/{work_item_id}"
@@ -1448,18 +1450,6 @@ def post_adb_bug_submit(body: AdbBugSubmitBody) -> dict:
     for extra_p in body.extra_attachments:
         if extra_p.strip() and _upload_extra_file(extra_p):
             extra_uploaded.append(Path(extra_p.strip()).name)
-
-    raw_repro = str(draft.get("reproducibility") or "").strip()
-    if "始终" in raw_repro or "100%" in raw_repro or "always" in raw_repro.lower() or "必现" in raw_repro:
-        repro_val = "始终复现 (Always Reproducible) 100%"
-    elif "大概率" in raw_repro or "50%" in raw_repro or "frequent" in raw_repro.lower():
-        repro_val = "大概率复现 (Frequently) >50%"
-    elif "偶现" in raw_repro or "occasional" in raw_repro.lower():
-        repro_val = "偶现 (Occasionally) <50%"
-    elif "仅一次" in raw_repro or "rare" in raw_repro.lower():
-        repro_val = "仅一次 / 难以复现 (Rarely)"
-    else:
-        repro_val = "始终复现 (Always Reproducible) 100%"
 
     return {
         "ok": True,
