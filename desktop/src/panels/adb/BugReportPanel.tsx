@@ -53,6 +53,8 @@ type BugDraft = {
   testCaseId: string;
   testCaseName: string;
   testCaseKind: "test_cases" | "using_test_case";
+  testPlanId: string;
+  testPlanName: string;
   assignee: string;
   assigneeUserKey: string;
   reporter: string;
@@ -197,6 +199,8 @@ export default function BugReportPanel({
   const [createdIssues, setCreatedIssues] = useState<
     Array<{ id: string | number; url: string; title: string }>
   >([]);
+  const [historyExpanded, setHistoryExpanded] = useState(false);
+  const progressAnchorRef = useRef<HTMLDivElement | null>(null);
 
   const [userHits, setUserHits] = useState<UserHit[]>([]);
   const [userPickerField, setUserPickerField] = useState<
@@ -224,6 +228,13 @@ export default function BugReportPanel({
   const [testCaseError, setTestCaseError] = useState("");
   const testCaseTimerRef = useRef<number | null>(null);
   const testCaseCacheRef = useRef<Map<string, TestCaseHit[]>>(new Map());
+
+  const [testPlanHits, setTestPlanHits] = useState<Array<{ id: string; name: string }>>([]);
+  const [testPlanOpen, setTestPlanOpen] = useState(false);
+  const [testPlanSearching, setTestPlanSearching] = useState(false);
+  const [testPlanError, setTestPlanError] = useState("");
+  const testPlanTimerRef = useRef<number | null>(null);
+  const testPlanCacheRef = useRef<Map<string, Array<{ id: string; name: string }>>>(new Map());
 
   const busy = analyzing || submitting;
 
@@ -606,6 +617,124 @@ export default function BugReportPanel({
     else testCaseTimerRef.current = window.setTimeout(run, 260);
   }
 
+  function extractTestPlanId(raw: string): string {
+    const s = raw.trim();
+    if (!s) return "";
+    const urlM = s.match(/\/detail\/(\d{6,})/i) || s.match(/[?&](?:work_item_id|id)=(\d{6,})/i);
+    if (urlM) return urlM[1];
+    const hashM = s.match(/^#?(\d{6,})$/);
+    if (hashM) return hashM[1];
+    return "";
+  }
+
+  function searchTestPlans(qText: string, immediate = false, autoMatchOnly = false) {
+    if (testPlanTimerRef.current != null) {
+      window.clearTimeout(testPlanTimerRef.current);
+      testPlanTimerRef.current = null;
+    }
+    const kw = qText.trim();
+    const directId = !autoMatchOnly ? extractTestPlanId(kw) : "";
+    if (directId) {
+      setTestPlanHits([]);
+      setTestPlanOpen(false);
+      setTestPlanSearching(false);
+      setTestPlanError("");
+      setTestPlanSearching(true);
+      void api
+        .adbBugTestPlans({ q: directId })
+        .then((res) => {
+          const hit = (res.test_plans || [])[0];
+          if (hit) {
+            setDraft((prev) =>
+              prev && prev.testPlanId === directId
+                ? { ...prev, testPlanName: hit.name }
+                : prev,
+            );
+          }
+        })
+        .catch(() => {})
+        .finally(() => setTestPlanSearching(false));
+      return;
+    }
+    const proj = (draft?.importProject || "").trim();
+    const swVer = (draft?.swVersion || "").trim();
+    if (!autoMatchOnly && !kw && !proj && !swVer) {
+      setTestPlanHits([]);
+      setTestPlanOpen(false);
+      setTestPlanSearching(false);
+      setTestPlanError("");
+      return;
+    }
+    if (!autoMatchOnly) {
+      setTestPlanOpen(true);
+    }
+    setTestPlanError("");
+    const cacheKey = autoMatchOnly
+      ? `auto:${proj.toLowerCase()}|${swVer.toLowerCase()}`
+      : `q:${kw.toLowerCase()}|${proj.toLowerCase()}|${swVer.toLowerCase()}`;
+    const cached = testPlanCacheRef.current.get(cacheKey);
+    if (cached && !autoMatchOnly) {
+      setTestPlanHits(cached);
+      setTestPlanSearching(false);
+      return;
+    }
+    const run = () => {
+      setTestPlanSearching(true);
+      void api
+        .adbBugTestPlans(
+          autoMatchOnly
+            ? { import_project: proj, sw_version: swVer }
+            : { q: kw, import_project: proj, sw_version: swVer },
+        )
+        .then((res) => {
+          const list = (res.test_plans || []).map((x) => ({
+            id: String(x.id),
+            name: String(x.name || ""),
+          }));
+          testPlanCacheRef.current.set(cacheKey, list);
+          setTestPlanHits(list);
+          setTestPlanError("");
+          if (autoMatchOnly) {
+            const best = res.best_match || list[0];
+            if (best) {
+              setDraft((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      testPlanId: String(best.id),
+                      testPlanName: String(best.name || ""),
+                    }
+                  : prev,
+              );
+              toast.push(`已自动匹配测试计划: ${best.name}`, "ok");
+            } else {
+              toast.push("未匹配到对应测试计划，可输入关键词手动查找", "info");
+            }
+          }
+        })
+        .catch((e) => {
+          setTestPlanHits([]);
+          const msg = toErrorMessage(e);
+          setTestPlanError(msg);
+          if (autoMatchOnly) {
+            toast.push(`自动匹配测试计划失败: ${msg}`, "err");
+          }
+        })
+        .finally(() => setTestPlanSearching(false));
+    };
+    if (immediate || autoMatchOnly) run();
+    else testPlanTimerRef.current = window.setTimeout(run, 260);
+  }
+
+  function scrollToTopProgress() {
+    window.requestAnimationFrame(() => {
+      progressAnchorRef.current?.scrollIntoView({
+        behavior: "smooth",
+        block: "start",
+      });
+    });
+  }
+
   async function runSkillCliAnalyze() {
     if (busy) return;
     if (!deviceSn || !deviceOnline) {
@@ -631,6 +760,7 @@ export default function BugReportPanel({
     } catch {}
 
     setAnalyzing(true);
+    scrollToTopProgress();
     try {
       const res = await api.adbBugAnalyze({
         device_id: deviceSn,
@@ -675,6 +805,8 @@ export default function BugReportPanel({
         testCaseId: res.test_case_id || preTestCaseId.trim(),
         testCaseName: res.test_case_name || preTestCaseName.trim(),
         testCaseKind: res.test_case_kind || preTestCaseKind,
+        testPlanId: (res.matched_test_plan?.id || "").trim(),
+        testPlanName: (res.matched_test_plan?.name || "").trim(),
         assignee: engName || savedAssignee,
         assigneeUserKey: engKey,
         reporter: defaultReporter,
@@ -808,6 +940,7 @@ export default function BugReportPanel({
     setUserPickerField(null);
     setVersionOpen(false);
     setSubmitting(true);
+    scrollToTopProgress();
     try {
       const assigneeVal = draft.assignee.trim();
       const reporterVal = draft.reporter.trim();
@@ -842,6 +975,8 @@ export default function BugReportPanel({
         test_case_id: draft.testCaseId.trim(),
         test_case_name: draft.testCaseName.trim(),
         test_case_kind: draft.testCaseKind,
+        test_plan_id: draft.testPlanId.trim(),
+        test_plan_name: draft.testPlanName.trim(),
         sw_version: draft.swVersion.trim(),
         sw_version_id: draft.swVersionId,
         assignee: assigneeVal,
@@ -942,6 +1077,8 @@ export default function BugReportPanel({
           </div>
         ) : null}
 
+        <div ref={progressAnchorRef} style={{ scrollMarginTop: 12 }} />
+
         {busy ? (
           <div
             className="emmc-bug-submitting-banner"
@@ -972,39 +1109,95 @@ export default function BugReportPanel({
 
         {createdIssues.length ? (
           <div className="adb-bug-history">
-            {createdIssues.map((item, idx) => (
-              <div key={`${item.id}-${idx}`} className="adb-bug-success-banner">
-                <span>
-                  已创建飞书项目缺陷 <strong>#{String(item.id)}</strong> ·{" "}
-                  {item.title}
-                </span>
-                {item.url ? (
-                  <div className="bug-success-actions">
-                    <a
-                      href={item.url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="adb-bug-open-link"
-                    >
-                      在飞书项目中查看 ↗
-                    </a>
-                    {draft && idx === 0 ? (
+            {(() => {
+              const latest = createdIssues[0];
+              const rest = createdIssues.slice(1);
+              return (
+                <>
+                  <div key={`${latest.id}-0`} className="adb-bug-success-banner">
+                    <span className="adb-bug-success-title">
+                      已创建飞书项目缺陷 <strong>#{String(latest.id)}</strong> ·{" "}
+                      {latest.title}
+                    </span>
+                    <div className="bug-success-actions">
+                      {latest.url ? (
+                        <a
+                          href={latest.url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="adb-bug-open-link"
+                        >
+                          在飞书项目中查看 ↗
+                        </a>
+                      ) : null}
+                      {draft ? (
+                        <button
+                          type="button"
+                          className="bug-link-btn"
+                          onClick={() => {
+                            setDraft(null);
+                            setUserDesc("");
+                            setConfirmedAll(false);
+                          }}
+                        >
+                          继续提下一单
+                        </button>
+                      ) : null}
+                    </div>
+                  </div>
+                  {rest.length ? (
+                    <div className="adb-bug-history-bar">
+                      <button
+                        type="button"
+                        className="bug-link-btn"
+                        onClick={() => setHistoryExpanded((v) => !v)}
+                      >
+                        {historyExpanded
+                          ? `收起历史提单 (${rest.length}) ▴`
+                          : `查看历史提单 (共 ${createdIssues.length} 条，已折叠 ${rest.length} 条) ▾`}
+                      </button>
                       <button
                         type="button"
                         className="bug-link-btn"
                         onClick={() => {
-                          setDraft(null);
-                          setUserDesc("");
-                          setConfirmedAll(false);
+                          setCreatedIssues([]);
+                          setHistoryExpanded(false);
                         }}
                       >
-                        继续提下一单
+                        清空记录
                       </button>
-                    ) : null}
-                  </div>
-                ) : null}
-              </div>
-            ))}
+                    </div>
+                  ) : null}
+                  {rest.length && historyExpanded ? (
+                    <div className="adb-bug-history-more">
+                      {rest.map((item, idx) => (
+                        <div
+                          key={`${item.id}-${idx + 1}`}
+                          className="adb-bug-success-banner"
+                        >
+                          <span className="adb-bug-success-title">
+                            已创建飞书项目缺陷 <strong>#{String(item.id)}</strong> ·{" "}
+                            {item.title}
+                          </span>
+                          {item.url ? (
+                            <div className="bug-success-actions">
+                              <a
+                                href={item.url}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="adb-bug-open-link"
+                              >
+                                在飞书项目中查看 ↗
+                              </a>
+                            </div>
+                          ) : null}
+                        </div>
+                      ))}
+                    </div>
+                  ) : null}
+                </>
+              );
+            })()}
           </div>
         ) : null}
 
@@ -1867,6 +2060,124 @@ export default function BugReportPanel({
                             : testCaseError
                               ? "搜索服务未就绪，可直接粘贴飞书用例链接或数字 ID 关联"
                               : "未找到匹配测试用例"}
+                        </div>
+                      )}
+                    </div>
+                  ) : null}
+                </div>
+              </div>
+
+              <div className="bug-field">
+                <span className="bug-field-label">
+                  <span>关联测试计划（优先自动匹配，可选）</span>
+                  {draft.testPlanId ? (
+                    <span className="bug-badge is-ok">
+                      已关联 #{draft.testPlanId}
+                    </span>
+                  ) : null}
+                </span>
+                <div className="bug-inline-group">
+                  <input
+                    className="field"
+                    value={draft.testPlanName}
+                    placeholder="已按项目/版本自动匹配；也可输入计划名称搜索或粘贴链接/ID"
+                    onFocus={() => {
+                      if (draft.testPlanName.trim() || draft.importProject.trim() || draft.swVersion.trim()) {
+                        searchTestPlans(draft.testPlanName, true);
+                      }
+                    }}
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      const directId = extractTestPlanId(v);
+                      setDraft((prev) =>
+                        prev
+                          ? {
+                              ...prev,
+                              testPlanName: v,
+                              testPlanId: directId,
+                            }
+                          : prev,
+                      );
+                      searchTestPlans(v);
+                    }}
+                    onBlur={() => {
+                      window.setTimeout(() => setTestPlanOpen(false), 180);
+                    }}
+                  />
+                  {draft.testPlanId || draft.testPlanName ? (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => {
+                        setDraft((prev) =>
+                          prev
+                            ? {
+                                ...prev,
+                                testPlanId: "",
+                                testPlanName: "",
+                              }
+                            : prev,
+                        );
+                        setTestPlanOpen(false);
+                      }}
+                    >
+                      清除
+                    </Button>
+                  ) : null}
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={testPlanSearching || (!draft.importProject.trim() && !draft.swVersion.trim())}
+                    loading={testPlanSearching}
+                    onClick={() => searchTestPlans("", true, true)}
+                  >
+                    自动匹配
+                  </Button>
+                  <Button
+                    size="sm"
+                    disabled={testPlanSearching || (!draft.testPlanName.trim() && !draft.importProject.trim() && !draft.swVersion.trim())}
+                    loading={testPlanSearching}
+                    onClick={() => searchTestPlans(draft.testPlanName, true)}
+                  >
+                    查找
+                  </Button>
+                  {testPlanOpen ? (
+                    <div className="emmc-assignee-drop is-down" role="listbox">
+                      {testPlanHits.length ? (
+                        testPlanHits.map((tp) => (
+                          <button
+                            key={tp.id}
+                            type="button"
+                            className="emmc-assignee-opt"
+                            onMouseDown={(e) => {
+                              e.preventDefault();
+                              setDraft((prev) =>
+                                prev
+                                  ? {
+                                      ...prev,
+                                      testPlanId: String(tp.id),
+                                      testPlanName: tp.name,
+                                    }
+                                  : prev,
+                              );
+                              setTestPlanOpen(false);
+                            }}
+                          >
+                            <span className="emmc-assignee-name">
+                              {tp.name}
+                            </span>
+                            <span className="emmc-assignee-mail">
+                              #{tp.id}
+                            </span>
+                          </button>
+                        ))
+                      ) : (
+                        <div className="emmc-assignee-empty">
+                          {testPlanSearching
+                            ? "搜索中…"
+                            : testPlanError
+                              ? "搜索测试计划失败，可直接粘贴飞书测试计划链接或数字 ID"
+                              : "未找到匹配测试计划"}
                         </div>
                       )}
                     </div>

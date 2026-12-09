@@ -985,6 +985,36 @@
   gap: 8px;
 }
 
+.adb-bug-history-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 4px;
+  font-size: 12px;
+}
+
+.adb-bug-history-more {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 220px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.adb-bug-success-title {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.adb-bug-history .bug-success-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
 .adb-bug-actions {
   display: flex;
   align-items: center;

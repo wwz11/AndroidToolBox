@@ -10,6 +10,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -33,6 +34,7 @@ router = APIRouter()
 
 DEFAULT_N8N_PROJECT_SEARCH_WEBHOOK = "https://n8n.seirobotics.net/webhook/toolbox-feishu-project-search"
 DEFAULT_N8N_TESTCASE_SEARCH_WEBHOOK = "https://n8n.seirobotics.net/webhook/toolbox-feishu-testcase-search"
+DEFAULT_N8N_TESTPLAN_SEARCH_WEBHOOK = "https://n8n.seirobotics.net/webhook/toolbox-feishu-test-plan-search"
 DEFAULT_N8N_AI_ANALYZE_WEBHOOK = "https://n8n.seirobotics.net/webhook/toolbox-ai-bug-analyze"
 DEFAULT_N8N_UPLOAD_ATTACHMENT_WEBHOOK = "https://n8n.seirobotics.net/webhook/toolbox-feishu-upload-attachment"
 DEFAULT_FEISHU_TESTCASE_TYPE_KEY = "63fc6356a3568b3fd3800e88"
@@ -447,6 +449,8 @@ class AdbBugAnalyzeBody(BaseModel):
     test_case_id: str = ""
     test_case_name: str = ""
     test_case_kind: str = "test_cases"
+    test_plan_id: str = ""
+    test_plan_name: str = ""
 
 
 class AdbBugSubmitBody(BaseModel):
@@ -469,6 +473,8 @@ class AdbBugSubmitBody(BaseModel):
     test_case_id: str = ""
     test_case_name: str = ""
     test_case_kind: str = "test_cases"
+    test_plan_id: str = ""
+    test_plan_name: str = ""
     attachment_path: str = ""
     logcat_path: str = ""
     screenshot_path: str = ""
@@ -946,6 +952,75 @@ def get_adb_bug_test_cases(
     return {"ok": True, "test_cases": items if isinstance(items, list) else []}
 
 
+def _extract_sw_incremental(sw_version: str) -> str:
+    s = (sw_version or "").strip()
+    if not s:
+        return ""
+    m = re.search(r"\b(\d{4,6})\b(?:\s+release-keys)?\s*$", s)
+    if m:
+        return m.group(1)
+    m2 = re.search(r"[vV]\d+(?:\.\d+){1,3}\.(\d{3,6})", s)
+    return m2.group(1) if m2 else ""
+
+
+def _lookup_test_plans(
+    *,
+    q: str = "",
+    import_project: str = "",
+    sw_version: str = "",
+    sw_incremental: str = "",
+    project_key: str = DEFAULT_FEISHU_PROJECT_KEY,
+) -> dict:
+    inc = sw_incremental.strip() or _extract_sw_incremental(sw_version)
+    data = json.dumps(
+        {
+            "q": q.strip(),
+            "import_project": import_project.strip(),
+            "sw_version": sw_version.strip(),
+            "sw_incremental": inc,
+            "project_key": project_key.strip() or DEFAULT_FEISHU_PROJECT_KEY,
+        },
+        ensure_ascii=False,
+    ).encode("utf-8")
+    req = urllib.request.Request(
+        DEFAULT_N8N_TESTPLAN_SEARCH_WEBHOOK,
+        data=data,
+        headers={"Content-Type": "application/json; charset=utf-8"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=15) as resp:
+        raw = resp.read().decode("utf-8", errors="replace")
+    parsed = json.loads(raw) if raw.strip() else {}
+    if not isinstance(parsed, dict):
+        return {"ok": True, "best_match": None, "test_plans": []}
+    items = parsed.get("test_plans") if isinstance(parsed.get("test_plans"), list) else []
+    best = parsed.get("best_match") if isinstance(parsed.get("best_match"), dict) else (items[0] if items else None)
+    return {"ok": bool(parsed.get("ok", True)), "best_match": best, "test_plans": items}
+
+
+@router.get("/bug/test-plans")
+def get_adb_bug_test_plans(
+    q: str = "",
+    import_project: str = "",
+    sw_version: str = "",
+    sw_incremental: str = "",
+    project_key: str = DEFAULT_FEISHU_PROJECT_KEY,
+) -> dict:
+    """按关键词或项目/软件版本查询并自动匹配飞书项目测试计划。"""
+    if not any(v.strip() for v in (q, import_project, sw_version, sw_incremental)):
+        return {"ok": True, "best_match": None, "test_plans": []}
+    try:
+        return _lookup_test_plans(
+            q=q,
+            import_project=import_project,
+            sw_version=sw_version,
+            sw_incremental=sw_incremental,
+            project_key=project_key,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"查询飞书测试计划失败: {exc}") from exc
+
+
 def _resolve_collect_script(skill_file: Path | None = None) -> Path:
     """优先使用 Skill 目录下的采集脚本，若用户未安装 Skill 则回退使用内置副本。"""
     if skill_file is not None:
@@ -953,6 +1028,13 @@ def _resolve_collect_script(skill_file: Path | None = None) -> Path:
         if candidate.is_file():
             return candidate
     bundled = Path(__file__).resolve().parents[2] / "adb_tools" / "collect_adb_info.ps1"
+    if bundled.is_file():
+        return bundled
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        mp = Path(meipass) / "tools" / "adb_tools" / "collect_adb_info.ps1"
+        if mp.is_file():
+            return mp
     return bundled
 
 
@@ -1449,6 +1531,7 @@ def post_adb_bug_analyze(body: AdbBugAnalyzeBody) -> dict:
     matched_project = None
     matched_engineer = None
     matched_version = None
+    matched_test_plan = None
     try:
         proj_res = _lookup_project_and_engineer(
             device_id=body.device_id,
@@ -1458,6 +1541,18 @@ def post_adb_bug_analyze(body: AdbBugAnalyzeBody) -> dict:
             matched_project = proj_res.get("project")
             matched_engineer = proj_res.get("software_engineer")
             matched_version = proj_res.get("version")
+    except Exception:
+        pass
+    try:
+        proj_name = str((matched_project or {}).get("name") or "").strip()
+        ver_name = str((matched_version or {}).get("name") or sw_version).strip()
+        if proj_name or ver_name:
+            tp_res = _lookup_test_plans(
+                import_project=proj_name,
+                sw_version=ver_name,
+            )
+            if tp_res.get("ok") and tp_res.get("best_match"):
+                matched_test_plan = tp_res.get("best_match")
     except Exception:
         pass
 
@@ -1566,6 +1661,7 @@ def post_adb_bug_analyze(body: AdbBugAnalyzeBody) -> dict:
         "matched_project": matched_project,
         "matched_engineer": matched_engineer,
         "matched_version": matched_version,
+        "matched_test_plan": matched_test_plan,
         "test_case_id": tc_id,
         "test_case_name": tc_name,
         "test_case_kind": tc_kind,
@@ -1646,6 +1742,8 @@ def post_adb_bug_submit(body: AdbBugSubmitBody) -> dict:
             if (body.test_case_kind or "").strip() == "using_test_case"
             else DEFAULT_FEISHU_ISSUE_TESTCASE_FIELD_KEY
         ),
+        "test_plan_id": body.test_plan_id.strip(),
+        "test_plan_name": body.test_plan_name.strip(),
     }
 
     att_path = Path(body.attachment_path.strip()) if body.attachment_path.strip() else None

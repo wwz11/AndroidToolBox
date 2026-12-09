@@ -1522,6 +1522,8 @@ export const api = {
     test_case_id?: string;
     test_case_name?: string;
     test_case_kind?: "test_cases" | "using_test_case";
+    test_plan_id?: string;
+    test_plan_name?: string;
   }) =>
     request<{
       ok: boolean;
@@ -1533,6 +1535,7 @@ export const api = {
       matched_project?: { id: string; name: string } | null;
       matched_engineer?: { user_key: string; name: string; email?: string } | null;
       matched_version?: { id: string; name: string } | null;
+      matched_test_plan?: { id: string; name: string } | null;
       test_case_id?: string;
       test_case_name?: string;
       test_case_kind?: "test_cases" | "using_test_case";
@@ -1595,6 +1598,18 @@ export const api = {
       ok: boolean;
       test_cases: Array<{ id: string; name: string; detail?: string }>;
     }>(`/adb/device/bug/test-cases${q(params)}`, { timeoutMs: 15_000 }),
+  adbBugTestPlans: (params: {
+    q?: string;
+    import_project?: string;
+    sw_version?: string;
+    sw_incremental?: string;
+    project_key?: string;
+  }) =>
+    request<{
+      ok: boolean;
+      best_match?: { id: string; name: string; score?: number } | null;
+      test_plans: Array<{ id: string; name: string; score?: number }>;
+    }>(`/adb/device/bug/test-plans${q(params)}`, { timeoutMs: 15_000 }),
   adbBugreportStatus: (outDir: string) =>
     request<{
       ok: boolean;
@@ -1630,6 +1645,8 @@ export const api = {
     test_case_id?: string;
     test_case_name?: string;
     test_case_kind?: "test_cases" | "using_test_case";
+    test_plan_id?: string;
+    test_plan_name?: string;
     attachment_path?: string;
     logcat_path?: string;
     screenshot_path?: string;
