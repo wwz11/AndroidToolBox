@@ -1519,6 +1519,9 @@ export const api = {
     model?: string;
     skill_path?: string;
     mode?: "auto" | "cli" | "cloud" | "builtin";
+    test_case_id?: string;
+    test_case_name?: string;
+    test_case_kind?: "test_cases" | "using_test_case";
   }) =>
     request<{
       ok: boolean;
@@ -1530,6 +1533,16 @@ export const api = {
       matched_project?: { id: string; name: string } | null;
       matched_engineer?: { user_key: string; name: string; email?: string } | null;
       matched_version?: { id: string; name: string } | null;
+      test_case_id?: string;
+      test_case_name?: string;
+      test_case_kind?: "test_cases" | "using_test_case";
+      dir_files?: Array<{
+        name: string;
+        path: string;
+        size_bytes: number;
+        recommended: boolean;
+        reason?: string;
+      }>;
       files: {
         logcat?: string;
         events_log?: string;
@@ -1573,6 +1586,15 @@ export const api = {
         software_engineer?: { user_key: string; name: string; email?: string } | null;
       }>;
     }>(`/adb/device/bug/projects${q(params)}`, { timeoutMs: 22_000 }),
+  adbBugTestCases: (params: {
+    q: string;
+    project_key?: string;
+    work_item_type?: "test_cases" | "using_test_case";
+  }) =>
+    request<{
+      ok: boolean;
+      test_cases: Array<{ id: string; name: string; detail?: string }>;
+    }>(`/adb/device/bug/test-cases${q(params)}`, { timeoutMs: 15_000 }),
   adbBugreportStatus: (outDir: string) =>
     request<{
       ok: boolean;
@@ -1605,6 +1627,9 @@ export const api = {
     priority_value?: string;
     reproducibility?: string;
     project_key?: string;
+    test_case_id?: string;
+    test_case_name?: string;
+    test_case_kind?: "test_cases" | "using_test_case";
     attachment_path?: string;
     logcat_path?: string;
     screenshot_path?: string;

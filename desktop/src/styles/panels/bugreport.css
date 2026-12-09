@@ -301,8 +301,9 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding-top: 6px;
-  border-top: 1px solid var(--border);
+  padding-top: 12px;
+  margin-top: 2px;
+  border-top: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
 }
 
 .bug-check {
@@ -330,6 +331,7 @@
   border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--border));
   font-size: 12.5px;
   font-weight: 500;
+  color: var(--text);
   cursor: pointer;
   transition: border-color 0.16s ease, background 0.16s ease;
 }
@@ -337,9 +339,6 @@
 .bug-confirm-box:hover {
   border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
   background: color-mix(in srgb, var(--accent) 12%, var(--surface));
-}
-  color: var(--text);
-  cursor: pointer;
 }
 
 .bug-actions-right {
@@ -352,8 +351,8 @@
 /* 确认页顶部采集摘要 + 截图预览 */
 .bug-review-hero {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 230px;
-  gap: 12px;
+  grid-template-columns: minmax(0, 1fr) 248px;
+  gap: 14px;
   align-items: stretch;
 }
 
@@ -368,11 +367,12 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  padding: 10px;
-  border-radius: var(--radius-md, 10px);
+  gap: 7px;
+  padding: 12px;
+  border-radius: 12px;
   background: var(--surface-2);
   border: 1px solid var(--border);
+  box-shadow: var(--elev-1);
 }
 
 .bug-shot-box span {
@@ -382,9 +382,9 @@
 
 .bug-shot-box img {
   width: 100%;
-  max-height: 126px;
+  max-height: 132px;
   object-fit: contain;
-  border-radius: 6px;
+  border-radius: 8px;
   border: 1px solid var(--border);
   background: #000;
 }
@@ -397,17 +397,19 @@
 }
 
 .bug-model-select {
-  height: 32px;
-  min-width: 210px;
+  height: 34px;
+  min-width: 220px;
   padding: 0 10px;
   font-size: 13px;
+  border-radius: 8px;
 }
 
 .bug-model-custom {
-  height: 32px;
-  width: 180px;
+  height: 34px;
+  width: 185px;
   padding: 0 10px;
   font-size: 13px;
+  border-radius: 8px;
 }
 
 .bug-settings-body {
@@ -484,11 +486,12 @@
 
 .bug-shot-btn {
   cursor: pointer;
-  transition: border-color 0.15s ease;
+  transition: border-color 0.16s ease, transform 0.16s ease;
 }
 
 .bug-shot-btn:hover {
   border-color: var(--accent);
+  transform: translateY(-1px);
 }
 
 .bug-shot-zoom-wrap {
@@ -517,6 +520,30 @@
   align-items: center;
   justify-content: space-between;
   gap: 10px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.bug-dir-path {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bug-dir-path code {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--text);
+}
+
+.bug-offline-bar {
+  padding: 8px 12px;
+  border-radius: 8px;
+  font-size: 12px;
+  color: var(--danger);
+  background: var(--danger-soft);
+  border: 1px solid color-mix(in srgb, var(--danger) 32%, var(--border));
 }
 
 .bug-extra-checks {
@@ -532,8 +559,51 @@
 
 .bug-attach-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: 8px 14px;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 10px 12px;
+}
+
+.bug-attach-grid .bug-check {
+  min-width: 0;
+  align-items: flex-start;
+  padding: 9px 11px;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  transition: border-color 0.15s ease;
+}
+
+.bug-attach-grid .bug-check input[type="checkbox"] {
+  margin-top: 2px;
+  flex-shrink: 0;
+}
+
+.bug-file-info {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.bug-file-info code {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bug-file-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.bug-attach-grid .bug-check:hover {
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
 }
 
 .bug-field-error {
@@ -590,4 +660,50 @@
 .bug-reason-pill:focus-visible .bug-reason-pop {
   opacity: 1;
   transform: translateY(0);
+}
+
+.bug-tc-preview {
+  margin-top: 6px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--accent) 28%, var(--border));
+  background: color-mix(in srgb, var(--accent) 5%, var(--surface));
+  overflow: hidden;
+}
+
+.bug-tc-preview-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 12px;
+  border-bottom: 1px solid color-mix(in srgb, var(--accent) 16%, var(--border));
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface));
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.bug-tc-preview-body {
+  padding: 9px 12px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--text);
+  white-space: pre-wrap;
+  max-height: 160px;
+  overflow-y: auto;
+}
+
+.bug-tc-preview-empty {
+  color: var(--muted);
+}
+
+.bug-file-tag {
+  display: inline-block;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-style: normal;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface));
 }

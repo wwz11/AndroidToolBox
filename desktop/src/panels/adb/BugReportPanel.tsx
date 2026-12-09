@@ -30,6 +30,12 @@ type ProjectHit = {
   software_engineer?: { user_key: string; name: string; email?: string } | null;
 };
 
+type TestCaseHit = {
+  id: string;
+  name: string;
+  detail?: string;
+};
+
 type ModelOption = {
   id: string;
   name: string;
@@ -44,6 +50,9 @@ type BugDraft = {
   swVersion: string;
   swVersionId: string;
   importProject: string;
+  testCaseId: string;
+  testCaseName: string;
+  testCaseKind: "test_cases" | "using_test_case";
   assignee: string;
   assigneeUserKey: string;
   reporter: string;
@@ -68,6 +77,14 @@ type BugDraft = {
   screenshotPath: string;
   hasWindowDump: boolean;
   cliUsed: string;
+  dirFiles: Array<{
+    name: string;
+    path: string;
+    size_bytes: number;
+    recommended: boolean;
+    reason?: string;
+    checked: boolean;
+  }>;
 };
 
 const PRIORITY_VALUE_MAP: Record<"P0" | "P1" | "P2" | "P3", string> = {
@@ -163,6 +180,11 @@ export default function BugReportPanel({
   const [userDesc, setUserDesc] = useState("");
   const [descError, setDescError] = useState("");
   const descInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const [preTestCaseId, setPreTestCaseId] = useState("");
+  const [preTestCaseName, setPreTestCaseName] = useState("");
+  const [preTestCaseDetail, setPreTestCaseDetail] = useState("");
+  const [preTestCaseDetailOpen, setPreTestCaseDetailOpen] = useState(true);
+  const [preTestCaseKind, setPreTestCaseKind] = useState<"test_cases" | "using_test_case">("test_cases");
   const [analyzing, setAnalyzing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [busySec, setBusySec] = useState(0);
@@ -195,6 +217,13 @@ export default function BugReportPanel({
   const [projectSearching, setProjectSearching] = useState(false);
   const projectTimerRef = useRef<number | null>(null);
   const projectCacheRef = useRef<Map<string, ProjectHit[]>>(new Map());
+
+  const [testCaseHits, setTestCaseHits] = useState<TestCaseHit[]>([]);
+  const [testCaseOpen, setTestCaseOpen] = useState(false);
+  const [testCaseSearching, setTestCaseSearching] = useState(false);
+  const [testCaseError, setTestCaseError] = useState("");
+  const testCaseTimerRef = useRef<number | null>(null);
+  const testCaseCacheRef = useRef<Map<string, TestCaseHit[]>>(new Map());
 
   const busy = analyzing || submitting;
 
@@ -475,14 +504,120 @@ export default function BugReportPanel({
     else projectTimerRef.current = window.setTimeout(run, 260);
   }
 
+  function extractTestCaseInfo(raw: string): {
+    id: string;
+    kind: "test_cases" | "using_test_case";
+  } {
+    const s = raw.trim();
+    if (/^\d{6,15}$/.test(s)) return { id: s, kind: "test_cases" };
+    const execM = s.match(/\/using_test_case\/(?:detail\/)?(\d{6,15})/);
+    if (execM) return { id: execM[1], kind: "using_test_case" };
+    const m = s.match(/\/(?:test_cases|detail)\/(\d{6,15})/);
+    return m ? { id: m[1], kind: "test_cases" } : { id: "", kind: "test_cases" };
+  }
+
+  function resolveTestCaseTitle(
+    id: string,
+    kind: "test_cases" | "using_test_case",
+    isExplicitUrl: boolean,
+  ) {
+    setTestCaseSearching(true);
+    void api
+      .adbBugTestCases({ q: id, work_item_type: kind })
+      .then(async (res) => {
+        let hit = res.test_cases?.[0];
+        let finalKind = kind;
+        if (!hit && !isExplicitUrl && kind === "test_cases") {
+          const fallback = await api
+            .adbBugTestCases({ q: id, work_item_type: "using_test_case" })
+            .catch(() => null);
+          if (fallback?.test_cases?.[0]) {
+            hit = fallback.test_cases[0];
+            finalKind = "using_test_case";
+          }
+        }
+        if (hit?.name) {
+          setDraft((prev) =>
+            prev && prev.testCaseId === id
+              ? { ...prev, testCaseName: hit.name, testCaseKind: finalKind }
+              : prev,
+          );
+          setPreTestCaseId((curId) => {
+            if (curId === id) {
+              setPreTestCaseName(hit.name);
+              setPreTestCaseDetail(hit.detail || "");
+              setPreTestCaseKind(finalKind);
+            }
+            return curId;
+          });
+        }
+      })
+      .catch(() => {})
+      .finally(() => setTestCaseSearching(false));
+  }
+
+  function searchTestCases(qText: string, immediate = false) {
+    if (testCaseTimerRef.current != null) {
+      window.clearTimeout(testCaseTimerRef.current);
+      testCaseTimerRef.current = null;
+    }
+    const kw = qText.trim();
+    const info = extractTestCaseInfo(kw);
+    if (!kw || info.id) {
+      setTestCaseHits([]);
+      setTestCaseOpen(false);
+      setTestCaseSearching(false);
+      setTestCaseError("");
+      if (info.id) {
+        resolveTestCaseTitle(
+          info.id,
+          info.kind,
+          kw.includes("/using_test_case/") || kw.includes("/test_cases/"),
+        );
+      }
+      return;
+    }
+    setTestCaseOpen(true);
+    setTestCaseError("");
+    const cacheKey = kw.toLowerCase();
+    const cached = testCaseCacheRef.current.get(cacheKey);
+    if (cached) {
+      setTestCaseHits(cached);
+      setTestCaseSearching(false);
+      return;
+    }
+    const run = () => {
+      setTestCaseSearching(true);
+      void api
+        .adbBugTestCases({ q: kw })
+        .then((res) => {
+          const list = res.test_cases || [];
+          testCaseCacheRef.current.set(cacheKey, list);
+          setTestCaseHits(list);
+          setTestCaseError("");
+        })
+        .catch((e) => {
+          setTestCaseHits([]);
+          setTestCaseError(toErrorMessage(e));
+        })
+        .finally(() => setTestCaseSearching(false));
+    };
+    if (immediate) run();
+    else testCaseTimerRef.current = window.setTimeout(run, 260);
+  }
+
   async function runSkillCliAnalyze() {
     if (busy) return;
     if (!deviceSn || !deviceOnline) {
       toast.push("设备未在线，请先确认 ADB 连接", "err");
       return;
     }
-    if (!userDesc.trim()) {
-      const msg = "请先填写问题简要描述";
+    if (
+      !userDesc.trim() &&
+      !preTestCaseId.trim() &&
+      !preTestCaseName.trim()
+    ) {
+      const msg = "请填写问题简要描述，或先关联一条测试用例";
       setDescError(msg);
       toast.push(msg, "err");
       descInputRef.current?.focus();
@@ -505,6 +640,9 @@ export default function BugReportPanel({
         cli_cmd: customCliCmd.trim(),
         model: selectedModel.trim(),
         mode: aiSource,
+        test_case_id: preTestCaseId.trim(),
+        test_case_name: preTestCaseName.trim(),
+        test_case_kind: preTestCaseKind,
       });
       const d = res.draft;
       let savedAssignee = "";
@@ -534,6 +672,9 @@ export default function BugReportPanel({
         swVersion: swVer,
         swVersionId: swVerId,
         importProject: projName,
+        testCaseId: res.test_case_id || preTestCaseId.trim(),
+        testCaseName: res.test_case_name || preTestCaseName.trim(),
+        testCaseKind: res.test_case_kind || preTestCaseKind,
         assignee: engName || savedAssignee,
         assigneeUserKey: engKey,
         reporter: defaultReporter,
@@ -561,6 +702,12 @@ export default function BugReportPanel({
         screenshotPath: res.files?.screenshot || "",
         hasWindowDump: Boolean(res.files?.window_dump),
         cliUsed: res.cli_used || "",
+        dirFiles: (res.dir_files || [])
+          .filter((f) => !f.name.toLowerCase().startsWith("bugreport"))
+          .map((f) => ({
+            ...f,
+            checked: Boolean(f.recommended),
+          })),
       };
       setDraft(nextDraft);
 
@@ -670,12 +817,19 @@ export default function BugReportPanel({
         localStorage.setItem("adb.bugReporterKey", draft.reporterUserKey);
       } catch {}
 
+      const checkedDirFiles = draft.dirFiles.filter((f) => f.checked);
+      const checkedLogcat = checkedDirFiles.find((f) =>
+        f.name.toLowerCase().startsWith("logcat_full"),
+      );
+      const checkedShot = checkedDirFiles.find((f) =>
+        f.name.toLowerCase().startsWith("screenshot"),
+      );
       const extraAttachments: string[] = [];
-      if (draft.eventsLogPath && draft.attachEventsLog) {
-        extraAttachments.push(draft.eventsLogPath);
-      }
-      if (draft.windowDumpPath && draft.attachWindowDump) {
-        extraAttachments.push(draft.windowDumpPath);
+      for (const f of checkedDirFiles) {
+        if (f.path === checkedLogcat?.path || f.path === checkedShot?.path) {
+          continue;
+        }
+        extraAttachments.push(f.path);
       }
 
       const res = await api.adbBugSubmit({
@@ -685,6 +839,9 @@ export default function BugReportPanel({
         expected_result: draft.expectedResult.trim(),
         actual_result: draft.actualResult.trim(),
         import_project: draft.importProject.trim(),
+        test_case_id: draft.testCaseId.trim(),
+        test_case_name: draft.testCaseName.trim(),
+        test_case_kind: draft.testCaseKind,
         sw_version: draft.swVersion.trim(),
         sw_version_id: draft.swVersionId,
         assignee: assigneeVal,
@@ -698,8 +855,16 @@ export default function BugReportPanel({
           draft.attachBugreport && draft.bugreportStatus === "done"
             ? draft.attachmentPath
             : "",
-        logcat_path: draft.attachLogcat ? draft.logcatPath : "",
-        screenshot_path: draft.attachScreenshot ? draft.screenshotPath : "",
+        logcat_path: checkedLogcat
+          ? checkedLogcat.path
+          : draft.attachLogcat
+            ? draft.logcatPath
+            : "",
+        screenshot_path: checkedShot
+          ? checkedShot.path
+          : draft.attachScreenshot
+            ? draft.screenshotPath
+            : "",
         extra_attachments: extraAttachments,
       });
       const id = res.work_item_id || "";
@@ -851,7 +1016,7 @@ export default function BugReportPanel({
                   问题简要描述 <span className="bug-req">*</span>
                 </h4>
                 <span className="bug-card-sub">
-                  自动识别前台包名并采集截图、事件轨迹、{skipBugreport ? "全量 Logcat" : "完整 Bugreport"} 后由 AI 生成草稿
+                  描述或下方「关联用例」填一项即可 · 自动采集截图与{skipBugreport ? "全量日志" : " Bugreport"}
                 </span>
               </div>
 
@@ -895,6 +1060,136 @@ export default function BugReportPanel({
                   <span className="bug-field-error">{descError}</span>
                 ) : null}
               </label>
+
+              <div className="bug-field">
+                <span className="bug-field-label">
+                  <span>关联测试用例（可选，AI 将结合用例内容优化草稿）</span>
+                  {preTestCaseId ? (
+                    <span className="bug-badge is-ok">
+                      {preTestCaseKind === "using_test_case"
+                        ? `已关联执行用例 #${preTestCaseId}`
+                        : `已关联 #${preTestCaseId}`}
+                    </span>
+                  ) : null}
+                </span>
+                <div className="bug-inline-group">
+                  <input
+                    className="field"
+                    value={preTestCaseName}
+                    placeholder="搜索用例名称，或直接粘贴飞书用例 / 执行用例链接、数字 ID（可选）"
+                    onFocus={() => {
+                      if (preTestCaseName.trim()) {
+                        searchTestCases(preTestCaseName, true);
+                      }
+                    }}
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      const info = extractTestCaseInfo(v);
+                      setPreTestCaseName(v);
+                      setPreTestCaseId(info.id);
+                      setPreTestCaseDetail("");
+                      setPreTestCaseKind(info.kind);
+                      if (descError && v.trim()) setDescError("");
+                      searchTestCases(v);
+                    }}
+                    onBlur={() => {
+                      window.setTimeout(() => setTestCaseOpen(false), 180);
+                    }}
+                  />
+                  {preTestCaseId || preTestCaseName ? (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => {
+                        setPreTestCaseId("");
+                        setPreTestCaseName("");
+                        setPreTestCaseDetail("");
+                        setPreTestCaseKind("test_cases");
+                        setTestCaseOpen(false);
+                      }}
+                    >
+                      清除
+                    </Button>
+                  ) : null}
+                  <Button
+                    size="sm"
+                    disabled={testCaseSearching || !preTestCaseName.trim()}
+                    loading={testCaseSearching}
+                    onClick={() => searchTestCases(preTestCaseName, true)}
+                  >
+                    查找
+                  </Button>
+                  {testCaseOpen ? (
+                    <div className="emmc-assignee-drop is-down" role="listbox">
+                      {testCaseHits.length ? (
+                        testCaseHits.map((tc) => (
+                          <button
+                            key={tc.id}
+                            type="button"
+                            className="emmc-assignee-opt"
+                            onMouseDown={(e) => {
+                              e.preventDefault();
+                              setPreTestCaseId(String(tc.id));
+                              setPreTestCaseName(tc.name);
+                              setPreTestCaseDetail(tc.detail || "");
+                              setPreTestCaseKind("test_cases");
+                              setTestCaseOpen(false);
+                            }}
+                          >
+                            <span className="emmc-assignee-name">
+                              {tc.name}
+                            </span>
+                            <span className="emmc-assignee-mail">
+                              #{tc.id}
+                            </span>
+                          </button>
+                        ))
+                      ) : (
+                        <div className="emmc-assignee-empty">
+                          {testCaseSearching
+                            ? "搜索中…"
+                            : testCaseError
+                              ? "搜索服务未就绪，可直接粘贴飞书用例链接或数字 ID 关联"
+                              : "未找到匹配测试用例"}
+                        </div>
+                      )}
+                    </div>
+                  ) : null}
+                </div>
+                {preTestCaseId ? (
+                  <div className="bug-tc-preview">
+                    <div className="bug-tc-preview-head">
+                      <span>用例步骤与详情</span>
+                      <button
+                        type="button"
+                        className="bug-link-btn"
+                        onClick={() => setPreTestCaseDetailOpen((v) => !v)}
+                      >
+                        {preTestCaseDetailOpen ? "收起" : "展开"}
+                      </button>
+                    </div>
+                    {preTestCaseDetailOpen ? (
+                      <div className="bug-tc-preview-body">
+                        {preTestCaseDetail ? (
+                          preTestCaseDetail
+                        ) : (
+                          <span className="bug-tc-preview-empty">
+                            {testCaseSearching
+                              ? "正在加载用例步骤与详情…"
+                              : "已关联该用例（暂无更多步骤详情）"}
+                          </span>
+                        )}
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
+              </div>
+
+              {!deviceSn || !deviceOnline ? (
+                <div className="bug-offline-bar">
+                  未检测到在线设备，请先在左侧连接可用的 Android TV 设备
+                </div>
+              ) : null}
 
               <div className="bug-footer-row">
                 <div className="bug-model-inline">
@@ -994,7 +1289,7 @@ export default function BugReportPanel({
                 </div>
                 {draft.outDir ? (
                   <div className="adb-bug-capture-dir">
-                    <span>
+                    <span className="bug-dir-path" title={draft.outDir}>
                       采集目录：<code>{draft.outDir}</code>
                     </span>
                     <button
@@ -1034,7 +1329,7 @@ export default function BugReportPanel({
               <div className="bug-card-head">
                 <h4>基本信息与人员归属</h4>
                 <span className="bug-card-sub">
-                  经办人、提出人与软件版本支持搜索飞书项目成员和版本库
+                  带 * 为必填 · 悬停「AI 依据」可查看理由
                 </span>
               </div>
 
@@ -1464,6 +1759,120 @@ export default function BugReportPanel({
                   </div>
                 </div>
               </div>
+
+              <div className="bug-field">
+                <span className="bug-field-label">
+                  <span>关联测试用例（可选）</span>
+                  {draft.testCaseId ? (
+                    <span className="bug-badge is-ok">
+                      {draft.testCaseKind === "using_test_case"
+                        ? `已关联执行用例 #${draft.testCaseId}`
+                        : `已关联 #${draft.testCaseId}`}
+                    </span>
+                  ) : null}
+                </span>
+                <div className="bug-inline-group">
+                  <input
+                    className="field"
+                    value={draft.testCaseName}
+                    placeholder="输入用例名称搜索，或直接粘贴飞书用例/执行用例链接或数字 ID"
+                    onFocus={() => {
+                      if (draft.testCaseName.trim()) {
+                        searchTestCases(draft.testCaseName, true);
+                      }
+                    }}
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      const info = extractTestCaseInfo(v);
+                      setDraft((prev) =>
+                        prev
+                          ? {
+                              ...prev,
+                              testCaseName: v,
+                              testCaseId: info.id,
+                              testCaseKind: info.kind,
+                            }
+                          : prev,
+                      );
+                      searchTestCases(v);
+                    }}
+                    onBlur={() => {
+                      window.setTimeout(() => setTestCaseOpen(false), 180);
+                    }}
+                  />
+                  {draft.testCaseId || draft.testCaseName ? (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => {
+                        setDraft((prev) =>
+                          prev
+                            ? {
+                                ...prev,
+                                testCaseId: "",
+                                testCaseName: "",
+                                testCaseKind: "test_cases",
+                              }
+                            : prev,
+                        );
+                        setTestCaseOpen(false);
+                      }}
+                    >
+                      清除
+                    </Button>
+                  ) : null}
+                  <Button
+                    size="sm"
+                    disabled={testCaseSearching || !draft.testCaseName.trim()}
+                    loading={testCaseSearching}
+                    onClick={() => searchTestCases(draft.testCaseName, true)}
+                  >
+                    查找
+                  </Button>
+                  {testCaseOpen ? (
+                    <div className="emmc-assignee-drop is-down" role="listbox">
+                      {testCaseHits.length ? (
+                        testCaseHits.map((tc) => (
+                          <button
+                            key={tc.id}
+                            type="button"
+                            className="emmc-assignee-opt"
+                            onMouseDown={(e) => {
+                              e.preventDefault();
+                              setDraft((prev) =>
+                                prev
+                                  ? {
+                                      ...prev,
+                                      testCaseId: String(tc.id),
+                                      testCaseName: tc.name,
+                                      testCaseKind: "test_cases",
+                                    }
+                                  : prev,
+                              );
+                              setTestCaseOpen(false);
+                            }}
+                          >
+                            <span className="emmc-assignee-name">
+                              {tc.name}
+                            </span>
+                            <span className="emmc-assignee-mail">
+                              #{tc.id}
+                            </span>
+                          </button>
+                        ))
+                      ) : (
+                        <div className="emmc-assignee-empty">
+                          {testCaseSearching
+                            ? "搜索中…"
+                            : testCaseError
+                              ? "搜索服务未就绪，可直接粘贴飞书用例链接或数字 ID 关联"
+                              : "未找到匹配测试用例"}
+                        </div>
+                      )}
+                    </div>
+                  ) : null}
+                </div>
+              </div>
             </div>
 
             <div className="bug-card">
@@ -1525,12 +1934,19 @@ export default function BugReportPanel({
               <div className="bug-card-head">
                 <h4>附件与提交确认</h4>
                 <span className="bug-card-sub">
-                  默认上传 bugreport、全量日志与截图，可按需勾选其他现场文件
+                  默认上传 bugreport、全量日志与截图；抓取未完成可先取消勾选
                 </span>
               </div>
               <div className="bug-attach-grid">
               {draft.bugreportStatus !== "skipped" ? (
-                <label className="bug-check">
+                <label
+                  className="bug-check"
+                  title={
+                    draft.attachmentPath
+                      ? draft.attachmentPath.split(/[\\/]/).pop()
+                      : "bugreport.zip"
+                  }
+                >
                   <input
                     type="checkbox"
                     checked={draft.attachBugreport}
@@ -1543,111 +1959,63 @@ export default function BugReportPanel({
                       )
                     }
                   />
-                  <span>
-                    完整报告：
+                  <span className="bug-file-info">
                     <code>
                       {draft.attachmentPath
                         ? draft.attachmentPath.split(/[\\/]/).pop()
                         : "bugreport_*.zip"}
                     </code>
-                    {draft.bugreportStatus === "running"
-                      ? "（抓取中，可取消勾选跳过）"
-                      : draft.bugreportStatus === "failed"
-                        ? "（抓取失败）"
-                        : draft.bugreportSizeMb
-                          ? ` (${draft.bugreportSizeMb})`
-                          : ""}
+                    <span className="bug-file-meta">
+                      <span>
+                        {draft.bugreportStatus === "running"
+                          ? "抓取中，可取消勾选跳过"
+                          : draft.bugreportStatus === "failed"
+                            ? "抓取失败"
+                            : draft.bugreportSizeMb || "已完成"}
+                      </span>
+                      <em className="bug-file-tag">完整报告</em>
+                    </span>
                   </span>
                 </label>
               ) : null}
-              {draft.logcatPath ? (
-                <label className="bug-check">
-                  <input
-                    type="checkbox"
-                    checked={draft.attachLogcat}
-                    onChange={(e) =>
-                      setDraft((prev) =>
-                        prev ? { ...prev, attachLogcat: e.target.checked } : prev,
-                      )
-                    }
-                  />
-                  <span>
-                    全量日志：
-                    <code>
-                      {draft.logcatPath.split(/[\\/]/).pop() || "logcat_full.txt"}
-                    </code>
-                  </span>
-                </label>
-              ) : null}
-              {draft.screenshotPath ? (
-                <label className="bug-check">
-                  <input
-                    type="checkbox"
-                    checked={draft.attachScreenshot}
-                    onChange={(e) =>
-                      setDraft((prev) =>
-                        prev
-                          ? { ...prev, attachScreenshot: e.target.checked }
-                          : prev,
-                      )
-                    }
-                  />
-                  <span>
-                    设备截图：
-                    <code>
-                      {draft.screenshotPath.split(/[\\/]/).pop() || "screenshot.png"}
-                    </code>
-                  </span>
-                </label>
-              ) : null}
+              {draft.dirFiles.map((f) => {
+                const kb =
+                  f.size_bytes >= 1024 * 1024
+                    ? `${(f.size_bytes / (1024 * 1024)).toFixed(1)} MB`
+                    : `${Math.max(1, Math.round(f.size_bytes / 1024))} KB`;
+                return (
+                  <label key={f.path} className="bug-check" title={f.name}>
+                    <input
+                      type="checkbox"
+                      checked={f.checked}
+                      onChange={(e) =>
+                        setDraft((prev) =>
+                          prev
+                            ? {
+                                ...prev,
+                                dirFiles: prev.dirFiles.map((it) =>
+                                  it.path === f.path
+                                    ? { ...it, checked: e.target.checked }
+                                    : it,
+                                ),
+                              }
+                            : prev,
+                        )
+                      }
+                    />
+                    <span className="bug-file-info">
+                      <code>{f.name}</code>
+                      <span className="bug-file-meta">
+                        <span>{kb}</span>
+                        {f.reason ? (
+                          <em className="bug-file-tag">{f.reason}</em>
+                        ) : null}
+                      </span>
+                    </span>
+                  </label>
+                );
+              })}
               </div>
-              {draft.eventsLogPath || draft.windowDumpPath ? (
-                <div className="bug-extra-checks">
-                  <span className="bug-card-sub">可选附加现场文件：</span>
-                  {draft.eventsLogPath ? (
-                    <label className="bug-check">
-                      <input
-                        type="checkbox"
-                        checked={draft.attachEventsLog}
-                        onChange={(e) =>
-                          setDraft((prev) =>
-                            prev
-                              ? { ...prev, attachEventsLog: e.target.checked }
-                              : prev,
-                          )
-                        }
-                      />
-                      <span>
-                        <code>
-                          {draft.eventsLogPath.split(/[\\/]/).pop() || "logcat_events.txt"}
-                        </code>
-                        （页面跳转与系统事件轨迹）
-                      </span>
-                    </label>
-                  ) : null}
-                  {draft.windowDumpPath ? (
-                    <label className="bug-check">
-                      <input
-                        type="checkbox"
-                        checked={draft.attachWindowDump}
-                        onChange={(e) =>
-                          setDraft((prev) =>
-                            prev
-                              ? { ...prev, attachWindowDump: e.target.checked }
-                              : prev,
-                          )
-                        }
-                      />
-                      <span>
-                        <code>
-                          {draft.windowDumpPath.split(/[\\/]/).pop() || "window_dump.xml"}
-                        </code>
-                        （当前 UI 控件树）
-                      </span>
-                    </label>
-                  ) : null}
-                </div>
-              ) : null}
 
               <label className="bug-confirm-box">
                 <input
@@ -1659,6 +2027,12 @@ export default function BugReportPanel({
                   我已核对以上所有缺陷信息（标题、优先级、经办人、提出人、软件版本、描述与附件），确认提交到飞书项目
                 </span>
               </label>
+
+              {!deviceSn || !deviceOnline ? (
+                <div className="bug-offline-bar">
+                  未检测到在线设备，请先在左侧连接可用的 Android TV 设备
+                </div>
+              ) : null}
 
               <div className="bug-footer-row">
                 <div className="bug-actions-right">

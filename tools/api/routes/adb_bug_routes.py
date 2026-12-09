@@ -32,8 +32,13 @@ from tools.feishu_sheets import load_feishu_config
 router = APIRouter()
 
 DEFAULT_N8N_PROJECT_SEARCH_WEBHOOK = "https://n8n.seirobotics.net/webhook/toolbox-feishu-project-search"
+DEFAULT_N8N_TESTCASE_SEARCH_WEBHOOK = "https://n8n.seirobotics.net/webhook/toolbox-feishu-testcase-search"
 DEFAULT_N8N_AI_ANALYZE_WEBHOOK = "https://n8n.seirobotics.net/webhook/toolbox-ai-bug-analyze"
 DEFAULT_N8N_UPLOAD_ATTACHMENT_WEBHOOK = "https://n8n.seirobotics.net/webhook/toolbox-feishu-upload-attachment"
+DEFAULT_FEISHU_TESTCASE_TYPE_KEY = "63fc6356a3568b3fd3800e88"
+DEFAULT_FEISHU_EXEC_TESTCASE_TYPE_KEY = "63fc81008b7f897a30b36663"
+DEFAULT_FEISHU_ISSUE_TESTCASE_FIELD_KEY = "field_e4142d"
+DEFAULT_FEISHU_ISSUE_EXEC_TESTCASE_FIELD_KEY = "field_5lzq1y"
 
 _BUGREPORT_LOCK = threading.Lock()
 _BUGREPORT_JOBS: dict[str, dict] = {}
@@ -153,6 +158,7 @@ BUG_JSON_SCHEMA = {
         "actual_result": {"type": "string"},
         "description": {"type": "string"},
         "summary": {"type": "string"},
+        "recommended_files": {"type": "array", "items": {"type": "string"}},
     },
     "required": [
         "title",
@@ -431,13 +437,16 @@ def _wait_id_after_send(send_fn, wait_fn, rid: int, method: str, params: dict) -
 
 class AdbBugAnalyzeBody(BaseModel):
     device_id: str = Field(..., min_length=1)
-    user_desc: str = Field(..., min_length=1)
+    user_desc: str = ""
     package_name: str = ""
     skip_bugreport: bool = False
     cli_cmd: str = ""
     model: str = ""
     skill_path: str = ""
     mode: str = "cli"
+    test_case_id: str = ""
+    test_case_name: str = ""
+    test_case_kind: str = "test_cases"
 
 
 class AdbBugSubmitBody(BaseModel):
@@ -457,6 +466,9 @@ class AdbBugSubmitBody(BaseModel):
     priority_value: str = "option_2"
     reproducibility: str = ""
     project_key: str = DEFAULT_FEISHU_PROJECT_KEY
+    test_case_id: str = ""
+    test_case_name: str = ""
+    test_case_kind: str = "test_cases"
     attachment_path: str = ""
     logcat_path: str = ""
     screenshot_path: str = ""
@@ -895,6 +907,45 @@ def get_adb_bug_projects(
     }
 
 
+@router.get("/bug/test-cases")
+def get_adb_bug_test_cases(
+    q: str = "",
+    project_key: str = DEFAULT_FEISHU_PROJECT_KEY,
+    work_item_type: str = "",
+) -> dict:
+    """按关键词或 ID 查询飞书项目测试用例 / 执行用例。"""
+    keyword = (q or "").strip()
+    if not keyword:
+        return {"ok": True, "test_cases": []}
+    wt_key = (
+        DEFAULT_FEISHU_EXEC_TESTCASE_TYPE_KEY
+        if (work_item_type or "").strip() == "using_test_case"
+        else DEFAULT_FEISHU_TESTCASE_TYPE_KEY
+    )
+    data = json.dumps(
+        {
+            "q": keyword,
+            "project_key": project_key.strip() or DEFAULT_FEISHU_PROJECT_KEY,
+            "work_item_type": wt_key,
+        },
+        ensure_ascii=False,
+    ).encode("utf-8")
+    req = urllib.request.Request(
+        DEFAULT_N8N_TESTCASE_SEARCH_WEBHOOK,
+        data=data,
+        headers={"Content-Type": "application/json; charset=utf-8"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            raw = resp.read().decode("utf-8", errors="replace")
+        parsed = json.loads(raw) if raw.strip() else {}
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"查询飞书测试用例失败: {exc}") from exc
+    items = parsed.get("test_cases") if isinstance(parsed, dict) else []
+    return {"ok": True, "test_cases": items if isinstance(items, list) else []}
+
+
 def _resolve_collect_script(skill_file: Path | None = None) -> Path:
     """优先使用 Skill 目录下的采集脚本，若用户未安装 Skill 则回退使用内置副本。"""
     if skill_file is not None:
@@ -938,6 +989,123 @@ def _call_n8n_ai_analyze(
         return None, f"调用云端 AI 失败: {exc}"
 
 
+_READONLY_SHELL_BINS = {
+    "getprop",
+    "dumpsys",
+    "settings",
+    "pm",
+    "cat",
+    "ls",
+    "df",
+    "uname",
+    "wm",
+    "id",
+    "whoami",
+    "ip",
+    "ifconfig",
+    "netcfg",
+    "logcat",
+}
+_SHELL_META_RE = re.compile(r"[;&|`$><\r\n]")
+_ADB_CMD_RE = re.compile(r"(?i)\badb(?:\s+-s\s+\S+)?\s+shell\s+([^\r\n`\"';&<>]+)")
+_STANDALONE_CMD_RE = re.compile(
+    r"(?im)^\s*(?:#|\$)?\s*((?:getprop|dumpsys|settings\s+get|pm\s+(?:list|path|dump)|cat\s+/(?:proc|sys|vendor|system|data/local/tmp)/|wm\s+(?:size|density)|uname|df|ls)\b[^\r\n`\"';&<>]*)"
+)
+
+
+def _is_safe_readonly_shell_tokens(tokens: list[str]) -> bool:
+    if not tokens:
+        return False
+    cmd = tokens[0].lower()
+    if cmd not in _READONLY_SHELL_BINS:
+        return False
+    if cmd == "settings":
+        return len(tokens) >= 3 and tokens[1].lower() == "get"
+    if cmd == "pm":
+        return len(tokens) >= 2 and tokens[1].lower() in ("list", "path", "dump")
+    if cmd == "cat":
+        return len(tokens) >= 2 and any(
+            tokens[1].startswith(p) for p in ("/proc/", "/sys/", "/vendor/", "/system/", "/data/local/tmp/")
+        )
+    if cmd == "logcat":
+        return "-d" in tokens
+    return True
+
+
+def _split_optional_grep(snippet: str) -> tuple[str, str]:
+    """拆分安全的 `| grep <kw>`，返回 (主命令, grep 过滤词)。含其他管道/元字符则返回 ('', '')。"""
+    if "|" not in snippet:
+        return snippet, ""
+    parts = snippet.split("|", 1)
+    main_part = parts[0].strip()
+    pipe_part = parts[1].strip()
+    m = re.match(r"^(?:grep|findstr)(?:\s+-[ie]+)*\s+([^\s;|&<>`$]+)$", pipe_part, re.IGNORECASE)
+    if not m or _SHELL_META_RE.search(main_part):
+        return "", ""
+    return main_part, m.group(1).strip("\"'")
+
+
+def _extract_readonly_adb_commands(*texts: str) -> list[tuple[list[str], str]]:
+    """从用例/描述文本中提取安全的只读 adb shell 命令及可选 grep 过滤词（最多 5 条）。"""
+    import shlex
+
+    seen: set[str] = set()
+    cmds: list[tuple[list[str], str]] = []
+    for raw in texts:
+        if not raw:
+            continue
+        candidates: list[str] = [m.group(1) for m in _ADB_CMD_RE.finditer(raw)]
+        candidates.extend(m.group(1) for m in _STANDALONE_CMD_RE.finditer(raw))
+        for cand in candidates:
+            snippet = cand.strip().rstrip(".,。；;")
+            main_part, grep_kw = _split_optional_grep(snippet)
+            if not main_part or _SHELL_META_RE.search(main_part):
+                continue
+            try:
+                tokens = shlex.split(main_part)
+            except ValueError:
+                continue
+            if not _is_safe_readonly_shell_tokens(tokens):
+                continue
+            key = f"{' '.join(tokens)}|{grep_kw}"
+            if key in seen:
+                continue
+            seen.add(key)
+            cmds.append((tokens, grep_kw))
+            if len(cmds) >= 5:
+                return cmds
+    return cmds
+
+
+def _run_readonly_testcase_probes(device_id: str, *texts: str) -> str:
+    """在白名单内执行用例中的只读 adb shell 命令，返回格式化实测输出。"""
+    cmds = _extract_readonly_adb_commands(*texts)
+    if not cmds or not (device_id or "").strip():
+        return ""
+    try:
+        from tools.adb_runtime import run_adb
+    except Exception:
+        return ""
+    blocks: list[str] = []
+    for tokens, grep_kw in cmds:
+        cmd_str = "adb shell " + " ".join(tokens) + (f" | grep {grep_kw}" if grep_kw else "")
+        try:
+            r = run_adb(["shell", *tokens], device_id.strip(), timeout=5.0)
+            out = (r.stdout or "").strip()
+            if grep_kw and out:
+                kw_low = grep_kw.lower()
+                matched_lines = [ln for ln in out.splitlines() if kw_low in ln.lower()]
+                out = "\n".join(matched_lines) if matched_lines else f"(未匹配到 {grep_kw})"
+            err = (r.stderr or "").strip()
+            body_text = out or err or f"(exit={r.returncode}, 无输出)"
+            if len(body_text) > 1500:
+                body_text = body_text[:1500] + "\n... (已截断)"
+            blocks.append(f"$ {cmd_str}\n{body_text}")
+        except Exception as exc:
+            blocks.append(f"$ {cmd_str}\n(执行异常: {exc})")
+    return "\n\n".join(blocks)
+
+
 def _latest_matching_file(directory: Path, pattern: str) -> Path | None:
     """在采集目录中按修改时间查找最新匹配的文件。"""
     matches = sorted(
@@ -950,7 +1118,16 @@ def _latest_matching_file(directory: Path, pattern: str) -> Path | None:
 
 @router.post("/bug/analyze")
 def post_adb_bug_analyze(body: AdbBugAnalyzeBody) -> dict:
-    """采集设备现场并通过 Agent CLI（未安装 CLI 时自动使用 n8n 云端 AI）生成结构化 Bug 草稿。"""
+    """采集设备现场并通过 Agent CLI（未安装 CLI 时自动使用云端 AI）生成结构化 Bug 草稿。"""
+    if (
+        not body.user_desc.strip()
+        and not body.test_case_id.strip()
+        and not body.test_case_name.strip()
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail="请填写问题简要描述，或先关联一条测试用例",
+        )
     mode = (body.mode or "auto").strip().lower()
     if mode not in ("auto", "cli", "cloud", "builtin"):
         mode = "auto"
@@ -1039,18 +1216,59 @@ def post_adb_bug_analyze(body: AdbBugAnalyzeBody) -> dict:
     screenshot_for_prompt = _latest_matching_file(out_dir, "screenshot*.png") or (out_dir / "screenshot.png")
     xml_for_prompt = _latest_matching_file(out_dir, "window_dump*.xml") or (out_dir / "window_dump.xml")
 
+    tc_id = body.test_case_id.strip()
+    tc_name = body.test_case_name.strip()
+    tc_kind = body.test_case_kind.strip() or "test_cases"
+    tc_detail = ""
+    if tc_id:
+        try:
+            tc_res = get_adb_bug_test_cases(q=tc_id, work_item_type=tc_kind)
+            hit = (tc_res.get("test_cases") or [None])[0]
+            if isinstance(hit, dict):
+                tc_name = str(hit.get("name") or tc_name).strip()
+                tc_detail = str(hit.get("detail") or "").strip()
+        except Exception:
+            pass
+    tc_block = ""
+    if tc_id or tc_name:
+        tc_lines = [f"- 用例名称：{tc_name or '(未知)'}" + (f"（#{tc_id}）" if tc_id else "")]
+        if tc_detail:
+            tc_lines.append(f"- 用例详情：\n{tc_detail}")
+        tc_block = "【关联测试用例参考】\n" + "\n".join(tc_lines) + "\n\n"
+    tc_probe_out = _run_readonly_testcase_probes(
+        body.device_id.strip(),
+        tc_name,
+        tc_detail,
+        body.user_desc.strip(),
+    )
+    tc_probe_block = ""
+    if tc_probe_out:
+        try:
+            (out_dir / f"testcase_cmd_probe_{ts_str}.txt").write_text(tc_probe_out, encoding="utf-8")
+        except Exception:
+            pass
+        tc_probe_block = f"【用例关联只读命令实测结果】\n{tc_probe_out}\n\n"
+    effective_user_desc = (
+        body.user_desc.strip()
+        or f"测试「{tc_name or tc_id}」未通过，请结合设备现场日志与截图定位问题"
+    )
+
     prompt = (
         f"请你站在资深 Android TV 测试工程师的角度，参考 `{skill_file}` 的规范（标题 `[模块] 简明现象描述`，严重程度/优先级参考 `references/severity_guide.md`），"
         f"结合下面采集到的设备现场与日志，帮我写一份自然、地道、方便开发直接定位的 Bug 报告 JSON。\n"
         f"写作要求：\n"
         f"- **像真人测试同事手写的提单一样自然精炼**，不要有“根据以上信息综合分析”、“功能正常响应，界面展示与交互符合预期”这类生硬模板腔或机翻味；\n"
         f"- **严禁凭空编造复现步骤！** 请对照【页面跳转与交互轨迹】、【当前 UI 文本】、设备截图与【日志错误摘录】，还原真实经过的页面（Activity/包名）、遥控器操作路径和具体报错。\n"
+        f"- 若提供了【关联测试用例参考】，请结合该用例的测试目标、前置条件与预期标准，优化缺陷标题、复现步骤描述和 `expected_result`（但不得违背实际日志事实）。\n"
+        f"- 若存在【用例关联只读命令实测结果】，请直接引用其中的真实命令输出填写 `actual_result` 与正文证据。\n"
         f"- **严禁出现“手机”、“触屏”、“滑屏”等字样**，本产品为 Android TV / 机顶盒，统一用“设备”、“机顶盒”或“遥控器操作”。\n"
         f"- 日志与截图里看不出来的细节，如实说明或标注“待补充”，不要臆测菜单名。\n"
         f"- **严禁在标题、步骤或描述中写入本机文件路径**（如 `C:\\Users\\...`、`AppData\\Local\\Temp\\...` 等），附件会随工单自动上传，正文中只需写“见工单附件”或仅保留文件名（如 `logcat_full_xxx.txt`）。\n"
         f"- 现场脚本已执行完毕，无需再运行 `collect_adb_info.ps1`；需要看更多上下文可直接读取 `{logcat_file_for_trace}` 或 `{xml_for_prompt}`。\n\n"
         f"【目标设备 SN】{body.device_id.strip()}\n"
-        f"【用户现象简述】{body.user_desc.strip()}\n\n"
+        f"【用户现象简述】{effective_user_desc}\n\n"
+        f"{tc_block}"
+        f"{tc_probe_block}"
         f"【已采集现场摘要（设备信息 / 焦点 UI 文本 / Activity 任务栈 / logcat -b events / dumpsys input / usagestats / dropbox / Crash 与近期应用日志）】\n"
         f"{collect_summary or '(无摘要输出)'}\n\n"
         f"【全量日志中的页面跳转、按键交互轨迹与错误摘录】\n"
@@ -1068,7 +1286,8 @@ def post_adb_bug_analyze(body: AdbBugAnalyzeBody) -> dict:
         f"- expected_result: 贴合当前操作场景的具体预期表现（不要写空泛套话）\n"
         f"- actual_result: 结合真实操作和日志报错写清实际发生了什么\n"
         f"- description: 包含【前置条件】【复现步骤】【实际结果】【预期结果】【环境与关键日志（注意脱敏）】的完整正文，条理清晰、语言自然\n"
-        f"- summary: 一句话概括核心问题"
+        f"- summary: 一句话概括核心问题\n"
+        f"- recommended_files: 从采集文件中选出最有助于开发定位的 2~4 个关键文件名或前缀（如 `logcat_full`、`screenshot`、`testcase_cmd_probe`、`logcat_crash`、`window_dump`）"
     )
 
     draft: dict | None = None
@@ -1079,16 +1298,19 @@ def post_adb_bug_analyze(body: AdbBugAnalyzeBody) -> dict:
         sw_fb, _ = _read_device_system_version(body.device_id)
         draft = _build_draft_from_collect_summary(
             device_id=body.device_id.strip(),
-            user_desc=body.user_desc.strip(),
+            user_desc=effective_user_desc,
             package_name=body.package_name.strip(),
             collect_summary=collect_summary,
             sw_version_fallback=sw_fb,
         )
     elif mode == "cloud" or not exe_path:
-        # 手动选择云端网关，或本机未安装任何 Agent CLI：直接使用 n8n 云端 AI 分析
+        # 手动选择云端网关，或本机未安装任何 Agent CLI：直接使用云端 AI 分析
+        cloud_user_desc = "\n\n".join(
+            p for p in (effective_user_desc, tc_block.strip(), tc_probe_block.strip()) if p
+        )
         n8n_draft, n8n_err = _call_n8n_ai_analyze(
             device_id=body.device_id.strip(),
-            user_desc=body.user_desc.strip(),
+            user_desc=cloud_user_desc,
             collect_summary=collect_summary,
             trace_digest=trace_digest,
         )
@@ -1102,7 +1324,7 @@ def post_adb_bug_analyze(body: AdbBugAnalyzeBody) -> dict:
             sw_fb, _ = _read_device_system_version(body.device_id)
             draft = _build_draft_from_collect_summary(
                 device_id=body.device_id.strip(),
-                user_desc=body.user_desc.strip(),
+                user_desc=effective_user_desc,
                 package_name=body.package_name.strip(),
                 collect_summary=collect_summary,
                 sw_version_fallback=sw_fb,
@@ -1195,9 +1417,12 @@ def post_adb_bug_analyze(body: AdbBugAnalyzeBody) -> dict:
             if mode == "cli":
                 raise HTTPException(status_code=cli_err_code, detail=cli_err_detail)
             # auto 模式：先降级到 n8n 云端 AI，再降级到本地采集摘要
+            cloud_user_desc = "\n\n".join(
+                p for p in (effective_user_desc, tc_block.strip(), tc_probe_block.strip()) if p
+            )
             n8n_draft, n8n_err = _call_n8n_ai_analyze(
                 device_id=body.device_id.strip(),
-                user_desc=body.user_desc.strip(),
+                user_desc=cloud_user_desc,
                 collect_summary=collect_summary,
                 trace_digest=trace_digest,
             )
@@ -1211,7 +1436,7 @@ def post_adb_bug_analyze(body: AdbBugAnalyzeBody) -> dict:
                 sw_fb, _ = _read_device_system_version(body.device_id)
                 draft = _build_draft_from_collect_summary(
                     device_id=body.device_id.strip(),
-                    user_desc=body.user_desc.strip(),
+                    user_desc=effective_user_desc,
                     package_name=body.package_name.strip(),
                     collect_summary=collect_summary,
                     sw_version_fallback=sw_fb,
@@ -1285,6 +1510,52 @@ def post_adb_bug_analyze(body: AdbBugAnalyzeBody) -> dict:
     else:
         repro_val = "始终复现 (Always Reproducible) 100%"
 
+    ai_rec_raw = draft.get("recommended_files")
+    ai_rec_tokens = [
+        str(x).strip().lower()
+        for x in (ai_rec_raw if isinstance(ai_rec_raw, list) else [])
+        if str(x).strip()
+    ]
+
+    dir_files: list[dict] = []
+    try:
+        for fp in sorted(out_dir.iterdir(), key=lambda p: p.name.lower()):
+            if not fp.is_file():
+                continue
+            try:
+                sz = fp.stat().st_size
+            except OSError:
+                continue
+            if sz <= 0 or sz > 50 * 1024 * 1024:
+                continue
+            nl = fp.name.lower()
+            if nl.startswith("logcat_digest_") or nl.startswith("collect_summary_"):
+                continue
+            rec = False
+            reason = ""
+            if nl.startswith("testcase_cmd_probe"):
+                rec, reason = True, "AI 推荐 · 用例命令实测"
+            elif nl.startswith("logcat_full"):
+                rec, reason = True, "AI 推荐 · 核心全量日志"
+            elif nl.startswith("screenshot"):
+                rec, reason = True, "AI 推荐 · 现场截图"
+            elif nl.startswith("logcat_crash") and sz > 32:
+                rec, reason = True, "AI 推荐 · Crash 日志"
+            elif nl.startswith("bugreport"):
+                rec, reason = True, "完整系统报告"
+            elif any(tok in nl for tok in ai_rec_tokens):
+                rec, reason = True, "AI 推荐"
+            dir_files.append({
+                "name": fp.name,
+                "path": str(fp),
+                "size_bytes": sz,
+                "recommended": rec,
+                "reason": reason,
+            })
+        dir_files.sort(key=lambda item: (0 if item["recommended"] else 1, item["name"].lower()))
+    except Exception:
+        pass
+
     return {
         "ok": True,
         "cli_used": cli_used,
@@ -1295,6 +1566,10 @@ def post_adb_bug_analyze(body: AdbBugAnalyzeBody) -> dict:
         "matched_project": matched_project,
         "matched_engineer": matched_engineer,
         "matched_version": matched_version,
+        "test_case_id": tc_id,
+        "test_case_name": tc_name,
+        "test_case_kind": tc_kind,
+        "dir_files": dir_files,
         "files": {
             "logcat": str(logcat_file) if logcat_file.is_file() else "",
             "events_log": str(events_log_file) if events_log_file.is_file() else "",
@@ -1364,6 +1639,13 @@ def post_adb_bug_submit(body: AdbBugSubmitBody) -> dict:
         "priority_value": body.priority_value.strip() or "option_2",
         "reproducibility": body.reproducibility.strip(),
         "project_key": body.project_key.strip() or DEFAULT_FEISHU_PROJECT_KEY,
+        "test_case_id": body.test_case_id.strip(),
+        "test_case_name": body.test_case_name.strip(),
+        "test_case_field_key": (
+            DEFAULT_FEISHU_ISSUE_EXEC_TESTCASE_FIELD_KEY
+            if (body.test_case_kind or "").strip() == "using_test_case"
+            else DEFAULT_FEISHU_ISSUE_TESTCASE_FIELD_KEY
+        ),
     }
 
     att_path = Path(body.attachment_path.strip()) if body.attachment_path.strip() else None
