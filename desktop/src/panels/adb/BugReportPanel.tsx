@@ -187,6 +187,13 @@ export default function BugReportPanel({
   const [preTestCaseDetail, setPreTestCaseDetail] = useState("");
   const [preTestCaseDetailOpen, setPreTestCaseDetailOpen] = useState(true);
   const [preTestCaseKind, setPreTestCaseKind] = useState<"test_cases" | "using_test_case">("test_cases");
+  const [serialMode, setSerialMode] = useState<"" | "latest" | "capture">("");
+  const [serialPort, setSerialPort] = useState("");
+  const [serialBaud, setSerialBaud] = useState(115200);
+  const [serialInfo, setSerialInfo] = useState<{
+    latest: { name: string; path: string; size_bytes: number; mtime: string } | null;
+    ports: string[];
+  }>({ latest: null, ports: [] });
   const [analyzing, setAnalyzing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [busySec, setBusySec] = useState(0);
@@ -311,6 +318,18 @@ export default function BugReportPanel({
       .emmcFeishuConfig()
       .then((cfg) => {
         if (cfg.user_name) setFeishuUserName(cfg.user_name);
+      })
+      .catch(() => {});
+    void api
+      .adbBugSerialLatest()
+      .then((res) => {
+        setSerialInfo({
+          latest: res.latest || null,
+          ports: res.ports || [],
+        });
+        if (res.ports?.length) {
+          setSerialPort((cur) => cur || res.ports[0]);
+        }
       })
       .catch(() => {});
   }, [active]);
@@ -773,6 +792,9 @@ export default function BugReportPanel({
         test_case_id: preTestCaseId.trim(),
         test_case_name: preTestCaseName.trim(),
         test_case_kind: preTestCaseKind,
+        serial_mode: serialMode,
+        serial_port: serialMode === "capture" ? serialPort : "",
+        serial_baud: serialBaud,
       });
       const d = res.draft;
       let savedAssignee = "";
@@ -990,13 +1012,13 @@ export default function BugReportPanel({
           draft.attachBugreport && draft.bugreportStatus === "done"
             ? draft.attachmentPath
             : "",
-        logcat_path: checkedLogcat
-          ? checkedLogcat.path
+        logcat_path: draft.dirFiles.length
+          ? checkedLogcat?.path || ""
           : draft.attachLogcat
             ? draft.logcatPath
             : "",
-        screenshot_path: checkedShot
-          ? checkedShot.path
+        screenshot_path: draft.dirFiles.length
+          ? checkedShot?.path || ""
           : draft.attachScreenshot
             ? draft.screenshotPath
             : "",
@@ -1008,7 +1030,14 @@ export default function BugReportPanel({
         { id, url, title: draft.title.trim() },
         ...prev,
       ]);
-      toast.push(`已在飞书项目创建缺陷${id ? ` #${id}` : ""}`, "ok");
+      if (res.attachment_errors?.length) {
+        toast.push(
+          `已创建缺陷${id ? ` #${id}` : ""}，但部分附件上传失败：${res.attachment_errors.join("；")}`,
+          "err",
+        );
+      } else {
+        toast.push(`已在飞书项目创建缺陷${id ? ` #${id}` : ""}`, "ok");
+      }
     } catch (e) {
       toast.push(`提交飞书缺陷失败：${toErrorMessage(e)}`, "err");
     } finally {
@@ -1376,6 +1405,67 @@ export default function BugReportPanel({
                     ) : null}
                   </div>
                 ) : null}
+              </div>
+
+              <div className="bug-field">
+                <span className="bug-field-label">
+                  <span>附带串口日志（可选）</span>
+                  {serialInfo.latest ? (
+                    <span className="bug-card-sub">
+                      最近：{serialInfo.latest.name}（{serialInfo.latest.mtime}）
+                    </span>
+                  ) : null}
+                </span>
+                <div className="bug-inline-group">
+                  <select
+                    className="field"
+                    value={serialMode}
+                    onChange={(e) =>
+                      setSerialMode(
+                        e.target.value as "" | "latest" | "capture",
+                      )
+                    }
+                  >
+                    <option value="">不附带串口日志</option>
+                    <option value="latest" disabled={!serialInfo.latest}>
+                      {serialInfo.latest
+                        ? `引用最近串口日志（${serialInfo.latest.name}）`
+                        : "引用最近串口日志（暂无记录）"}
+                    </option>
+                    <option value="capture" disabled={!serialInfo.ports.length}>
+                      {serialInfo.ports.length
+                        ? "分析时抓取指定 COM 口（3 秒）"
+                        : "抓取指定 COM 口（未检测到串口）"}
+                    </option>
+                  </select>
+                  {serialMode === "capture" ? (
+                    <>
+                      <select
+                        className="field"
+                        value={serialPort}
+                        onChange={(e) => setSerialPort(e.target.value)}
+                      >
+                        {serialInfo.ports.map((p) => (
+                          <option key={p} value={p}>
+                            {p}
+                          </option>
+                        ))}
+                      </select>
+                      <select
+                        className="field"
+                        style={{ maxWidth: 110 }}
+                        value={serialBaud}
+                        onChange={(e) => setSerialBaud(Number(e.target.value) || 115200)}
+                      >
+                        {[115200, 921600, 1500000, 9600, 57600].map((b) => (
+                          <option key={b} value={b}>
+                            {b}
+                          </option>
+                        ))}
+                      </select>
+                    </>
+                  ) : null}
+                </div>
               </div>
 
               {!deviceSn || !deviceOnline ? (

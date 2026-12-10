@@ -1524,6 +1524,9 @@ export const api = {
     test_case_kind?: "test_cases" | "using_test_case";
     test_plan_id?: string;
     test_plan_name?: string;
+    serial_mode?: "" | "latest" | "capture";
+    serial_port?: string;
+    serial_baud?: number;
   }) =>
     request<{
       ok: boolean;
@@ -1598,6 +1601,12 @@ export const api = {
       ok: boolean;
       test_cases: Array<{ id: string; name: string; detail?: string }>;
     }>(`/adb/device/bug/test-cases${q(params)}`, { timeoutMs: 15_000 }),
+  adbBugSerialLatest: () =>
+    request<{
+      ok: boolean;
+      latest: { name: string; path: string; size_bytes: number; mtime: string } | null;
+      ports: string[];
+    }>("/adb/device/bug/serial-latest", { timeoutMs: 8000 }),
   adbBugTestPlans: (params: {
     q?: string;
     import_project?: string;
@@ -1660,6 +1669,7 @@ export const api = {
       logcat_uploaded?: boolean;
       screenshot_uploaded?: boolean;
       extra_uploaded?: string[];
+      attachment_errors?: string[];
     }>("/adb/device/bug/submit", {
       method: "POST",
       body: JSON.stringify(body),

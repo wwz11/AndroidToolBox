@@ -449,6 +449,9 @@ class AdbBugAnalyzeBody(BaseModel):
     test_case_id: str = ""
     test_case_name: str = ""
     test_case_kind: str = "test_cases"
+    serial_mode: str = ""
+    serial_port: str = ""
+    serial_baud: int = 115200
     test_plan_id: str = ""
     test_plan_name: str = ""
 
@@ -473,6 +476,9 @@ class AdbBugSubmitBody(BaseModel):
     test_case_id: str = ""
     test_case_name: str = ""
     test_case_kind: str = "test_cases"
+    serial_mode: str = ""
+    serial_port: str = ""
+    serial_baud: int = 115200
     test_plan_id: str = ""
     test_plan_name: str = ""
     attachment_path: str = ""
@@ -1188,6 +1194,153 @@ def _run_readonly_testcase_probes(device_id: str, *texts: str) -> str:
     return "\n\n".join(blocks)
 
 
+def _latest_serial_log_file() -> Path | None:
+    try:
+        from tools.bundled_paths import logs_dir
+
+        sdir = logs_dir("serial")
+        if not sdir.is_dir():
+            return None
+        logs = sorted(
+            (p for p in sdir.glob("serial_*.log") if p.is_file() and p.stat().st_size > 0),
+            key=lambda p: p.stat().st_mtime,
+            reverse=True,
+        )
+        return logs[0] if logs else None
+    except Exception:
+        return None
+
+
+@router.get("/bug/serial-latest")
+def get_adb_bug_serial_latest() -> dict:
+    """获取最近的串口日志文件及可用 COM 口列表，供 AI 提 Bug 可选附带。"""
+    latest = _latest_serial_log_file()
+    ports: list[str] = []
+    try:
+        from tools.serial_terminal.core import list_port_choices, pyserial_available
+
+        if pyserial_available():
+            ports = list_port_choices()
+    except Exception:
+        pass
+    return {
+        "ok": True,
+        "latest": {
+            "name": latest.name,
+            "path": str(latest),
+            "size_bytes": latest.stat().st_size,
+            "mtime": time.strftime("%m-%d %H:%M:%S", time.localtime(latest.stat().st_mtime)),
+        }
+        if latest
+        else None,
+        "ports": ports,
+    }
+
+
+def _run_scene_adb_probes(device_id: str, *texts: str) -> str:
+    """按问题描述/用例关键词智能预拉取专项只读状态日志。"""
+    sn = (device_id or "").strip()
+    if not sn:
+        return ""
+    merged = "\n".join(t for t in texts if t).lower()
+    if not merged:
+        return ""
+    cmds: list[list[str]] = []
+    if any(k in merged for k in ("hdmi", "音频", "声音", "无声", "杜比", "dolby", "atmos", "hdr", "黑屏", "花屏", "播放", "netflix", "youtube")):
+        cmds.extend([["dumpsys", "audio"], ["dumpsys", "hdmi_control"], ["dumpsys", "media.player"]])
+    if any(k in merged for k in ("蓝牙", "bluetooth", "bt", "配对", "遥控器")):
+        cmds.append(["dumpsys", "bluetooth_manager"])
+    if any(k in merged for k in ("wifi", "wi-fi", "网络", "断网", "弱网", "超时", "联网", "ethernet")):
+        cmds.extend([["dumpsys", "wifi"], ["dumpsys", "connectivity"]])
+    if any(k in merged for k in ("卡死", "anr", "无响应", "卡顿", "内存", "oom", "闪退", "crash")):
+        cmds.extend([["dumpsys", "meminfo"], ["ls", "-la", "/data/anr"]])
+    if any(k in merged for k in ("drm", "widevine", "oem", "key", "认证", "api_level")):
+        cmds.append(["dumpsys", "drm.drmManager"])
+    if not cmds:
+        return ""
+    try:
+        from tools.adb_runtime import run_adb
+    except Exception:
+        return ""
+    seen: set[str] = set()
+    blocks: list[str] = []
+    for tokens in cmds:
+        key = " ".join(tokens)
+        if key in seen:
+            continue
+        seen.add(key)
+        if len(blocks) >= 4:
+            break
+        try:
+            r = run_adb(["shell", *tokens], sn, timeout=5.0)
+            out = (r.stdout or "").strip()
+            if not out:
+                continue
+            if len(out) > 2500:
+                out = out[:2500] + "\n... (已截断)"
+            blocks.append(f"$ adb shell {key}\n{out}")
+        except Exception:
+            pass
+    return "\n\n".join(blocks)
+
+
+def _collect_serial_for_bug(
+    out_dir: Path,
+    ts_str: str,
+    serial_mode: str,
+    serial_port: str,
+    serial_baud: int,
+) -> str:
+    """读取最近串口日志或临时抓取指定 COM 口 3 秒，保存文件并返回尾部摘要供 AI 分析。"""
+    mode = (serial_mode or "").strip().lower()
+    if mode not in ("latest", "capture"):
+        return ""
+    dest: Path | None = None
+    if mode == "capture" and (serial_port or "").strip():
+        try:
+            import serial  # type: ignore
+            from tools.serial_terminal.core import port_from_choice
+
+            dev_port = port_from_choice(serial_port)
+            baud = int(serial_baud or 115200)
+            chunks: list[str] = []
+            with serial.Serial(dev_port, baudrate=baud, timeout=0.25) as ser:
+                try:
+                    ser.write(b"\r\n")
+                except Exception:
+                    pass
+                deadline = time.monotonic() + 3.0
+                while time.monotonic() < deadline:
+                    raw = ser.read(4096)
+                    if raw:
+                        chunks.append(raw.decode("utf-8", errors="replace"))
+            text = "".join(chunks).strip()
+            if text:
+                safe_p = re.sub(r"[^A-Za-z0-9_-]", "", dev_port) or "COM"
+                dest = out_dir / f"serial_{safe_p}_{ts_str}.log"
+                dest.write_text(text, encoding="utf-8", errors="replace")
+        except Exception:
+            dest = None
+    if dest is None:
+        latest = _latest_serial_log_file()
+        if latest and latest.is_file():
+            try:
+                raw_bytes = latest.read_bytes()
+                if len(raw_bytes) > 5 * 1024 * 1024:
+                    raw_bytes = raw_bytes[-5 * 1024 * 1024 :]
+                dest = out_dir / f"serial_latest_{ts_str}.log"
+                dest.write_bytes(raw_bytes)
+            except Exception:
+                dest = None
+    if dest and dest.is_file():
+        try:
+            txt = dest.read_text(encoding="utf-8", errors="replace").strip()
+            return txt[-5000:] if len(txt) > 5000 else txt
+        except Exception:
+            pass
+    return ""
+
+
 def _latest_matching_file(directory: Path, pattern: str) -> Path | None:
     """在采集目录中按修改时间查找最新匹配的文件。"""
     matches = sorted(
@@ -1330,6 +1483,27 @@ def post_adb_bug_analyze(body: AdbBugAnalyzeBody) -> dict:
         except Exception:
             pass
         tc_probe_block = f"【用例关联只读命令实测结果】\n{tc_probe_out}\n\n"
+    scene_probe_out = _run_scene_adb_probes(
+        body.device_id.strip(),
+        body.user_desc.strip(),
+        tc_name,
+        tc_detail,
+    )
+    scene_probe_block = ""
+    if scene_probe_out:
+        try:
+            (out_dir / f"extra_probe_{ts_str}.txt").write_text(scene_probe_out, encoding="utf-8")
+        except Exception:
+            pass
+        scene_probe_block = f"【按场景智能补充状态日志】\n{scene_probe_out[:4000]}\n\n"
+    serial_digest = _collect_serial_for_bug(
+        out_dir,
+        ts_str,
+        body.serial_mode,
+        body.serial_port,
+        body.serial_baud,
+    )
+    serial_block = f"【串口日志摘要】\n{serial_digest}\n\n" if serial_digest else ""
     effective_user_desc = (
         body.user_desc.strip()
         or f"测试「{tc_name or tc_id}」未通过，请结合设备现场日志与截图定位问题"
@@ -1342,15 +1516,18 @@ def post_adb_bug_analyze(body: AdbBugAnalyzeBody) -> dict:
         f"- **像真人测试同事手写的提单一样自然精炼**，不要有“根据以上信息综合分析”、“功能正常响应，界面展示与交互符合预期”这类生硬模板腔或机翻味；\n"
         f"- **严禁凭空编造复现步骤！** 请对照【页面跳转与交互轨迹】、【当前 UI 文本】、设备截图与【日志错误摘录】，还原真实经过的页面（Activity/包名）、遥控器操作路径和具体报错。\n"
         f"- 若提供了【关联测试用例参考】，请结合该用例的测试目标、前置条件与预期标准，优化缺陷标题、复现步骤描述和 `expected_result`（但不得违背实际日志事实）。\n"
-        f"- 若存在【用例关联只读命令实测结果】，请直接引用其中的真实命令输出填写 `actual_result` 与正文证据。\n"
+        f"- 若存在【用例关联只读命令实测结果】、【按场景智能补充状态日志】或【串口日志摘要】，请直接引用其中的真实输出填写 `actual_result` 与正文证据。\n"
+        f"- 若现有日志仍不足以定位问题，你可以**主动执行只读 `adb -s {body.device_id.strip()} shell ...` 命令**（如 `dumpsys ...`、`getprop`、`logcat -d -b all`、`ls /data/anr` 等）或读取 `{out_dir}` 下完整日志补充取证，但严禁执行 `reboot`/`rm`/`pm clear` 等写操作。\n"
         f"- **严禁出现“手机”、“触屏”、“滑屏”等字样**，本产品为 Android TV / 机顶盒，统一用“设备”、“机顶盒”或“遥控器操作”。\n"
         f"- 日志与截图里看不出来的细节，如实说明或标注“待补充”，不要臆测菜单名。\n"
         f"- **严禁在标题、步骤或描述中写入本机文件路径**（如 `C:\\Users\\...`、`AppData\\Local\\Temp\\...` 等），附件会随工单自动上传，正文中只需写“见工单附件”或仅保留文件名（如 `logcat_full_xxx.txt`）。\n"
-        f"- 现场脚本已执行完毕，无需再运行 `collect_adb_info.ps1`；需要看更多上下文可直接读取 `{logcat_file_for_trace}` 或 `{xml_for_prompt}`。\n\n"
+        f"- 现场基础脚本已执行完毕，无需再重复运行 `collect_adb_info.ps1`；需要看更多上下文可直接读取 `{logcat_file_for_trace}` 或 `{xml_for_prompt}`。\n\n"
         f"【目标设备 SN】{body.device_id.strip()}\n"
         f"【用户现象简述】{effective_user_desc}\n\n"
         f"{tc_block}"
         f"{tc_probe_block}"
+        f"{scene_probe_block}"
+        f"{serial_block}"
         f"【已采集现场摘要（设备信息 / 焦点 UI 文本 / Activity 任务栈 / logcat -b events / dumpsys input / usagestats / dropbox / Crash 与近期应用日志）】\n"
         f"{collect_summary or '(无摘要输出)'}\n\n"
         f"【全量日志中的页面跳转、按键交互轨迹与错误摘录】\n"
@@ -1388,7 +1565,15 @@ def post_adb_bug_analyze(body: AdbBugAnalyzeBody) -> dict:
     elif mode == "cloud" or not exe_path:
         # 手动选择云端网关，或本机未安装任何 Agent CLI：直接使用云端 AI 分析
         cloud_user_desc = "\n\n".join(
-            p for p in (effective_user_desc, tc_block.strip(), tc_probe_block.strip()) if p
+            p
+            for p in (
+                effective_user_desc,
+                tc_block.strip(),
+                tc_probe_block.strip(),
+                scene_probe_block.strip(),
+                serial_block.strip(),
+            )
+            if p
         )
         n8n_draft, n8n_err = _call_n8n_ai_analyze(
             device_id=body.device_id.strip(),
@@ -1500,7 +1685,15 @@ def post_adb_bug_analyze(body: AdbBugAnalyzeBody) -> dict:
                 raise HTTPException(status_code=cli_err_code, detail=cli_err_detail)
             # auto 模式：先降级到 n8n 云端 AI，再降级到本地采集摘要
             cloud_user_desc = "\n\n".join(
-                p for p in (effective_user_desc, tc_block.strip(), tc_probe_block.strip()) if p
+                p
+                for p in (
+                    effective_user_desc,
+                    tc_block.strip(),
+                    tc_probe_block.strip(),
+                    scene_probe_block.strip(),
+                    serial_block.strip(),
+                )
+                if p
             )
             n8n_draft, n8n_err = _call_n8n_ai_analyze(
                 device_id=body.device_id.strip(),
@@ -1630,6 +1823,10 @@ def post_adb_bug_analyze(body: AdbBugAnalyzeBody) -> dict:
             reason = ""
             if nl.startswith("testcase_cmd_probe"):
                 rec, reason = True, "AI 推荐 · 用例命令实测"
+            elif nl.startswith("extra_probe"):
+                rec, reason = True, "AI 推荐 · 专项状态日志"
+            elif nl.startswith("serial_"):
+                rec, reason = True, "AI 推荐 · 串口日志"
             elif nl.startswith("logcat_full"):
                 rec, reason = True, "AI 推荐 · 核心全量日志"
             elif nl.startswith("screenshot"):
@@ -1744,6 +1941,7 @@ def post_adb_bug_submit(body: AdbBugSubmitBody) -> dict:
         ),
         "test_plan_id": body.test_plan_id.strip(),
         "test_plan_name": body.test_plan_name.strip(),
+        "defer_reporter": True,
     }
 
     att_path = Path(body.attachment_path.strip()) if body.attachment_path.strip() else None
@@ -1792,6 +1990,8 @@ def post_adb_bug_submit(body: AdbBugSubmitBody) -> dict:
 
     issue_url = f"https://project.feishu.cn/project_management_new/issue01/detail/{work_item_id}"
 
+    attachment_errors: list[str] = []
+
     def _upload_extra_file(fpath_str: str) -> bool:
         fp = Path((fpath_str or "").strip())
         if not fp.is_file() or not (0 < fp.stat().st_size <= 50 * 1024 * 1024):
@@ -1814,8 +2014,16 @@ def post_adb_bug_submit(body: AdbBugSubmitBody) -> dict:
             )
             with urllib.request.urlopen(s_req, timeout=30) as s_resp:
                 s_parsed = json.loads(s_resp.read().decode("utf-8", errors="replace") or "{}")
-                return bool(isinstance(s_parsed, dict) and s_parsed.get("ok"))
-        except Exception:
+                if isinstance(s_parsed, dict) and s_parsed.get("ok"):
+                    return True
+                attachment_errors.append(f"{fp.name}: {s_parsed.get('error') or '上传失败'}")
+                return False
+        except urllib.error.HTTPError as exc:
+            err_txt = exc.read().decode("utf-8", errors="replace") if exc.fp else str(exc)
+            attachment_errors.append(f"{fp.name}: {err_txt[:160]}")
+            return False
+        except Exception as exc:
+            attachment_errors.append(f"{fp.name}: {exc}")
             return False
 
     logcat_uploaded = False
@@ -1831,6 +2039,33 @@ def post_adb_bug_submit(body: AdbBugSubmitBody) -> dict:
         if extra_p.strip() and _upload_extra_file(extra_p):
             extra_uploaded.append(Path(extra_p.strip()).name)
 
+    intended_reporter_key = str(
+        (parsed.get("reporter_user_key") if isinstance(parsed, dict) else "")
+        or body.reporter_user_key
+        or ""
+    ).strip()
+    if intended_reporter_key and intended_reporter_key != "7407903548668674051":
+        try:
+            rep_data = json.dumps(
+                {
+                    "action": "set_reporter",
+                    "project_key": body.project_key.strip() or DEFAULT_FEISHU_PROJECT_KEY,
+                    "work_item_id": str(work_item_id),
+                    "reporter_user_key": intended_reporter_key,
+                },
+                ensure_ascii=False,
+            ).encode("utf-8")
+            rep_req = urllib.request.Request(
+                DEFAULT_N8N_UPLOAD_ATTACHMENT_WEBHOOK,
+                data=rep_data,
+                headers={"Content-Type": "application/json; charset=utf-8"},
+                method="POST",
+            )
+            with urllib.request.urlopen(rep_req, timeout=15):
+                pass
+        except Exception:
+            pass
+
     return {
         "ok": True,
         "work_item_id": work_item_id,
@@ -1839,4 +2074,5 @@ def post_adb_bug_submit(body: AdbBugSubmitBody) -> dict:
         "logcat_uploaded": logcat_uploaded,
         "screenshot_uploaded": screenshot_uploaded,
         "extra_uploaded": extra_uploaded,
+        "attachment_errors": attachment_errors,
     }
