@@ -1364,6 +1364,7 @@ def post_emmc_create_bug(body: EmmcCreateBugBody) -> dict:
         "priority": body.priority.strip() or "P1",
         "priority_value": body.priority_value.strip() or "option_2",
         "project_key": body.project_key.strip() or DEFAULT_FEISHU_PROJECT_KEY,
+        "defer_reporter": True,
     }
     log_file = _find_latest_step_log(flow_no, body.step.strip(), body.device_id.strip())
     if log_file is not None:
@@ -1408,6 +1409,32 @@ def post_emmc_create_bug(body: EmmcCreateBugBody) -> dict:
             detail="飞书项目未返回有效缺陷 ID，请检查 n8n 执行日志",
         )
     issue_url = f"https://project.feishu.cn/project_management_new/issue01/detail/{work_item_id}"
+    intended_reporter_key = str(
+        (parsed.get("reporter_user_key") if isinstance(parsed, dict) else "")
+        or body.reporter_user_key
+        or ""
+    ).strip()
+    if intended_reporter_key and intended_reporter_key != "7407903548668674051":
+        try:
+            rep_data = json.dumps(
+                {
+                    "action": "set_reporter",
+                    "project_key": body.project_key.strip() or DEFAULT_FEISHU_PROJECT_KEY,
+                    "work_item_id": str(work_item_id),
+                    "reporter_user_key": intended_reporter_key,
+                },
+                ensure_ascii=False,
+            ).encode("utf-8")
+            rep_req = urllib.request.Request(
+                "https://n8n.seirobotics.net/webhook/toolbox-feishu-upload-attachment",
+                data=rep_data,
+                headers={"Content-Type": "application/json; charset=utf-8"},
+                method="POST",
+            )
+            with urllib.request.urlopen(rep_req, timeout=15):
+                pass
+        except Exception:
+            pass
     report_written = False
     if issue_url and flow_no:
         try:
