@@ -620,6 +620,161 @@
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 16%, transparent);
 }
 
+.bug-field.is-missing .bug-field-label {
+  color: var(--warn-text, #b45309);
+  font-weight: 600;
+}
+
+.bug-field.is-missing .field {
+  border-color: color-mix(in srgb, var(--warn, #d97706) 75%, var(--border));
+  background: color-mix(in srgb, var(--warn-soft, rgba(245, 158, 11, 0.12)) 45%, var(--surface));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--warn, #d97706) 14%, transparent);
+}
+
+.bug-field.is-missing .field:focus {
+  border-color: var(--warn, #d97706);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--warn, #d97706) 22%, transparent);
+}
+
+.bug-missing-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--warn-text, #b45309);
+  background: var(--warn-soft, rgba(245, 158, 11, 0.14));
+  border: 1px solid color-mix(in srgb, var(--warn, #d97706) 35%, transparent);
+  white-space: nowrap;
+}
+
+.bug-missing-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  padding: 9px 12px;
+  border-radius: 9px;
+  font-size: 12px;
+  color: var(--warn-text, #b45309);
+  background: color-mix(in srgb, var(--warn-soft, rgba(245, 158, 11, 0.12)) 70%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--warn, #d97706) 32%, var(--border));
+  border-left: 3px solid var(--warn, #d97706);
+}
+
+.bug-missing-summary-title {
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.bug-missing-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+
+.bug-missing-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--warn-text, #b45309);
+  background: var(--surface);
+  border: 1px solid color-mix(in srgb, var(--warn, #d97706) 40%, var(--border));
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease, transform 0.1s ease;
+}
+
+.bug-missing-chip:hover {
+  background: var(--warn-soft, rgba(245, 158, 11, 0.18));
+  border-color: var(--warn, #d97706);
+  transform: translateY(-0.5px);
+}
+
+.bug-placeholder-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 6px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--warn-soft, rgba(245, 158, 11, 0.1)) 55%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--warn, #d97706) 30%, var(--border));
+  border-left: 3px solid var(--warn, #d97706);
+}
+
+.bug-placeholder-head {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--warn-text, #b45309);
+  margin-bottom: 2px;
+}
+
+.bug-placeholder-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+  padding: 5px 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  color: var(--text);
+  font-size: 12px;
+  font-family: var(--mono);
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.bug-placeholder-item:hover {
+  border-color: color-mix(in srgb, var(--warn, #d97706) 55%, var(--border));
+  background: var(--surface);
+}
+
+.bug-placeholder-line {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--warn-text, #b45309);
+  background: var(--warn-soft, rgba(245, 158, 11, 0.15));
+}
+
+.bug-placeholder-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bug-placeholder-jump {
+  flex-shrink: 0;
+  font-family: var(--sans, system-ui);
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.bug-placeholder-item:hover .bug-placeholder-jump {
+  color: var(--warn-text, #b45309);
+}
+
+.bug-placeholder-mark {
+  padding: 0 4px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--warn, #d97706) 24%, transparent);
+  color: var(--warn-text, #b45309);
+  font-weight: 700;
+}
+
 .bug-reason-pill {
   position: relative;
   display: inline-flex;

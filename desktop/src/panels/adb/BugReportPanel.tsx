@@ -208,6 +208,7 @@ export default function BugReportPanel({
   >([]);
   const [historyExpanded, setHistoryExpanded] = useState(false);
   const progressAnchorRef = useRef<HTMLDivElement | null>(null);
+  const draftDescRef = useRef<HTMLTextAreaElement | null>(null);
 
   const [userHits, setUserHits] = useState<UserHit[]>([]);
   const [userPickerField, setUserPickerField] = useState<
@@ -752,6 +753,61 @@ export default function BugReportPanel({
         block: "start",
       });
     });
+  }
+
+  function findPlaceholderItems(text: string): Array<{
+    lineNo: number;
+    lineText: string;
+    start: number;
+    end: number;
+    token: string;
+  }> {
+    if (!text) return [];
+    const re = /(\[?【?(?:待补充|待确认|请补充|请填写|TODO|TBD)\]?】?)/gi;
+    const out: Array<{
+      lineNo: number;
+      lineText: string;
+      start: number;
+      end: number;
+      token: string;
+    }> = [];
+    let match: RegExpExecArray | null;
+    while ((match = re.exec(text)) !== null) {
+      const start = match.index;
+      const end = start + match[0].length;
+      const before = text.slice(0, start);
+      const lineNo = before.split("\n").length;
+      const lineStart = before.lastIndexOf("\n") + 1;
+      const lineEndIdx = text.indexOf("\n", end);
+      const lineText = text.slice(lineStart, lineEndIdx === -1 ? text.length : lineEndIdx);
+      out.push({ lineNo, lineText, start, end, token: match[0] });
+    }
+    return out;
+  }
+
+  function jumpToField(fieldId: string) {
+    const wrap = document.getElementById(fieldId);
+    if (!wrap) return;
+    wrap.scrollIntoView({ behavior: "smooth", block: "center" });
+    window.setTimeout(() => {
+      const target = wrap.querySelector<HTMLElement>("input, select, textarea");
+      target?.focus({ preventScroll: true });
+    }, 220);
+  }
+
+  function jumpToDescPlaceholder(start: number, end: number, lineNo: number) {
+    const el = draftDescRef.current;
+    if (!el) return;
+    el.scrollIntoView({ behavior: "smooth", block: "center" });
+    const applySelection = () => {
+      const lh = parseFloat(window.getComputedStyle(el).lineHeight) || 20;
+      const targetScroll = Math.max(0, (lineNo - 1) * lh - el.clientHeight / 3);
+      el.scrollTop = targetScroll;
+      el.focus({ preventScroll: true });
+      el.setSelectionRange(start, end);
+    };
+    window.requestAnimationFrame(applySelection);
+    window.setTimeout(applySelection, 240);
   }
 
   async function runSkillCliAnalyze() {
@@ -1616,25 +1672,85 @@ export default function BugReportPanel({
                 </span>
               </div>
 
-              <label className="bug-field">
-                <span className="bug-field-label">
-                  <span>缺陷标题 *</span>
-                </span>
-                <input
-                  className="field"
-                  value={draft.title}
-                  onChange={(e) =>
-                    setDraft((prev) =>
-                      prev ? { ...prev, title: e.target.value } : prev,
-                    )
-                  }
-                />
-              </label>
+              {(() => {
+                const descPh = findPlaceholderItems(draft.description);
+                const actualPh = findPlaceholderItems(draft.actualResult);
+                const expectedPh = findPlaceholderItems(draft.expectedResult);
+                const titlePh = findPlaceholderItems(draft.title);
+                const missingItems = [
+                  (!draft.title.trim() || titlePh.length > 0) && { id: "bug-field-title", label: "缺陷标题" },
+                  !draft.priority && { id: "bug-field-priority", label: "优先级" },
+                  !draft.reproducibility.trim() && { id: "bug-field-repro", label: "复现概率" },
+                  !draft.assignee.trim() && { id: "bug-field-assignee", label: "经办人" },
+                  !draft.reporter.trim() && { id: "bug-field-reporter", label: "问题提出人" },
+                  !draft.swVersion.trim() && { id: "bug-field-swver", label: "软件版本" },
+                  !draft.importProject.trim() && { id: "bug-field-project", label: "引入项目" },
+                  (!draft.actualResult.trim() || actualPh.length > 0) && { id: "bug-field-actual", label: "实际结果" },
+                  (!draft.expectedResult.trim() || expectedPh.length > 0) && { id: "bug-field-expected", label: "预期结果" },
+                  (!draft.description.trim() || descPh.length > 0) && { id: "bug-field-desc", label: "详细描述" },
+                ].filter(Boolean) as Array<{ id: string; label: string }>;
+                return missingItems.length ? (
+                  <div className="bug-missing-summary" role="alert">
+                    <span className="bug-missing-summary-title">
+                      待补充/核对（{missingItems.length}）：
+                    </span>
+                    <div className="bug-missing-chips">
+                      {missingItems.map((m) => (
+                        <button
+                          key={m.id}
+                          type="button"
+                          className="bug-missing-chip"
+                          onClick={() => {
+                            if (m.id === "bug-field-desc" && descPh.length > 0) {
+                              jumpToDescPlaceholder(descPh[0].start, descPh[0].end, descPh[0].lineNo);
+                            } else {
+                              jumpToField(m.id);
+                            }
+                          }}
+                        >
+                          {m.label} ↗
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ) : null;
+              })()}
+
+              {(() => {
+                const titlePh = findPlaceholderItems(draft.title);
+                const isMiss = !draft.title.trim() || titlePh.length > 0;
+                return (
+                  <label id="bug-field-title" className={`bug-field${isMiss ? " is-missing" : ""}`}>
+                    <span className="bug-field-label">
+                      <span>缺陷标题 *</span>
+                      {!draft.title.trim() ? (
+                        <span className="bug-missing-pill">待补充</span>
+                      ) : titlePh.length > 0 ? (
+                        <span className="bug-missing-pill">
+                          含 {titlePh.length} 处待补充
+                        </span>
+                      ) : null}
+                    </span>
+                    <input
+                      className="field"
+                      value={draft.title}
+                      onChange={(e) =>
+                        setDraft((prev) =>
+                          prev ? { ...prev, title: e.target.value } : prev,
+                        )
+                      }
+                    />
+                  </label>
+                );
+              })()}
 
               <div className="bug-grid-2">
-                <label className="bug-field">
+                <label id="bug-field-priority" className={`bug-field${!draft.priority ? " is-missing" : ""}`}>
                   <span className="bug-field-label">
                     <span>优先级 *</span>
+                    {!draft.priority ? (
+                      <span className="bug-missing-pill">待补充</span>
+                    ) : null}
                     {draft.priorityReason ? (
                       <span
                         className="bug-reason-pill"
@@ -1673,9 +1789,12 @@ export default function BugReportPanel({
                   </select>
                 </label>
 
-                <label className="bug-field">
+                <label id="bug-field-repro" className={`bug-field${!draft.reproducibility.trim() ? " is-missing" : ""}`}>
                   <span className="bug-field-label">
                     <span>Reproducibility（复现概率）*</span>
+                    {!draft.reproducibility.trim() ? (
+                      <span className="bug-missing-pill">待补充</span>
+                    ) : null}
                     {draft.reproducibilityReason ? (
                       <span
                         className="bug-reason-pill"
@@ -1711,10 +1830,12 @@ export default function BugReportPanel({
               </div>
 
               <div className="bug-grid-2">
-                <div className="bug-field">
+                <div id="bug-field-assignee" className={`bug-field${!draft.assignee.trim() ? " is-missing" : ""}`}>
                   <span className="bug-field-label">
                     <span>经办人（项目软件工程师）*</span>
-                    {draft.assigneeUserKey ? (
+                    {!draft.assignee.trim() ? (
+                      <span className="bug-missing-pill">待补充</span>
+                    ) : draft.assigneeUserKey ? (
                       <em className="emmc-bug-matched">已选定</em>
                     ) : null}
                   </span>
@@ -1800,10 +1921,12 @@ export default function BugReportPanel({
                   </div>
                 </div>
 
-                <div className="bug-field">
+                <div id="bug-field-reporter" className={`bug-field${!draft.reporter.trim() ? " is-missing" : ""}`}>
                   <span className="bug-field-label">
                     <span>问题提出人 *</span>
-                    {draft.reporterUserKey ? (
+                    {!draft.reporter.trim() ? (
+                      <span className="bug-missing-pill">待补充</span>
+                    ) : draft.reporterUserKey ? (
                       <em className="emmc-bug-matched">已选定</em>
                     ) : null}
                   </span>
@@ -1889,10 +2012,12 @@ export default function BugReportPanel({
                   </div>
                 </div>
 
-                <div className="bug-field">
+                <div id="bug-field-swver" className={`bug-field${!draft.swVersion.trim() ? " is-missing" : ""}`}>
                   <span className="bug-field-label">
                     <span>发现问题软件版本 *</span>
-                    {draft.swVersionId ? (
+                    {!draft.swVersion.trim() ? (
+                      <span className="bug-missing-pill">待补充</span>
+                    ) : draft.swVersionId ? (
                       <em className="emmc-bug-matched">已选定</em>
                     ) : null}
                   </span>
@@ -1964,9 +2089,12 @@ export default function BugReportPanel({
                   </div>
                 </div>
 
-                <div className="bug-field">
+                <div id="bug-field-project" className={`bug-field${!draft.importProject.trim() ? " is-missing" : ""}`}>
                   <span className="bug-field-label">
                     <span>引入项目（选中自动带出软件工程师）*</span>
+                    {!draft.importProject.trim() ? (
+                      <span className="bug-missing-pill">待补充</span>
+                    ) : null}
                   </span>
                   <div className="bug-inline-group">
                     <input
@@ -2280,55 +2408,125 @@ export default function BugReportPanel({
               <div className="bug-card-head">
                 <h4>现象与复现详情</h4>
               </div>
-              <div className="bug-grid-2">
-                <label className="bug-field">
-                  <span className="bug-field-label">
-                    <span>实际结果</span>
-                  </span>
-                  <input
-                    className="field"
-                    value={draft.actualResult}
-                    onChange={(e) =>
-                      setDraft((prev) =>
-                        prev ? { ...prev, actualResult: e.target.value } : prev,
-                      )
-                    }
-                  />
-                </label>
+              {(() => {
+                const actualPh = findPlaceholderItems(draft.actualResult);
+                const expectedPh = findPlaceholderItems(draft.expectedResult);
+                const actualMiss = !draft.actualResult.trim() || actualPh.length > 0;
+                const expectedMiss = !draft.expectedResult.trim() || expectedPh.length > 0;
+                return (
+                  <div className="bug-grid-2">
+                    <label id="bug-field-actual" className={`bug-field${actualMiss ? " is-missing" : ""}`}>
+                      <span className="bug-field-label">
+                        <span>实际结果</span>
+                        {!draft.actualResult.trim() ? (
+                          <span className="bug-missing-pill">待补充</span>
+                        ) : actualPh.length > 0 ? (
+                          <span className="bug-missing-pill">
+                            含 {actualPh.length} 处待补充
+                          </span>
+                        ) : null}
+                      </span>
+                      <input
+                        className="field"
+                        value={draft.actualResult}
+                        onChange={(e) =>
+                          setDraft((prev) =>
+                            prev ? { ...prev, actualResult: e.target.value } : prev,
+                          )
+                        }
+                      />
+                    </label>
 
-                <label className="bug-field">
-                  <span className="bug-field-label">
-                    <span>预期结果</span>
-                  </span>
-                  <input
-                    className="field"
-                    value={draft.expectedResult}
-                    onChange={(e) =>
-                      setDraft((prev) =>
-                        prev
-                          ? { ...prev, expectedResult: e.target.value }
-                          : prev,
-                      )
-                    }
-                  />
-                </label>
-              </div>
+                    <label id="bug-field-expected" className={`bug-field${expectedMiss ? " is-missing" : ""}`}>
+                      <span className="bug-field-label">
+                        <span>预期结果</span>
+                        {!draft.expectedResult.trim() ? (
+                          <span className="bug-missing-pill">待补充</span>
+                        ) : expectedPh.length > 0 ? (
+                          <span className="bug-missing-pill">
+                            含 {expectedPh.length} 处待补充
+                          </span>
+                        ) : null}
+                      </span>
+                      <input
+                        className="field"
+                        value={draft.expectedResult}
+                        onChange={(e) =>
+                          setDraft((prev) =>
+                            prev
+                              ? { ...prev, expectedResult: e.target.value }
+                              : prev,
+                          )
+                        }
+                      />
+                    </label>
+                  </div>
+                );
+              })()}
 
-              <label className="bug-field">
-                <span className="bug-field-label">
-                  <span>详细描述 &amp; 日志摘要</span>
-                </span>
-                <textarea
-                  className="field bug-textarea"
-                  rows={8}
-                  value={draft.description}
-                  onChange={(e) =>
-                    setDraft((prev) =>
-                      prev ? { ...prev, description: e.target.value } : prev,
-                    )
-                  }
-                />
-              </label>
+              {(() => {
+                const descPh = findPlaceholderItems(draft.description);
+                const descMiss = !draft.description.trim() || descPh.length > 0;
+                return (
+                  <div id="bug-field-desc" className={`bug-field${descMiss ? " is-missing" : ""}`}>
+                    <span className="bug-field-label">
+                      <span>详细描述 &amp; 日志摘要</span>
+                      {!draft.description.trim() ? (
+                        <span className="bug-missing-pill">待补充</span>
+                      ) : descPh.length > 0 ? (
+                        <span className="bug-missing-pill">
+                          含 {descPh.length} 处待补充
+                        </span>
+                      ) : null}
+                    </span>
+                    <textarea
+                      ref={draftDescRef}
+                      className="field bug-textarea"
+                      rows={8}
+                      value={draft.description}
+                      onChange={(e) =>
+                        setDraft((prev) =>
+                          prev ? { ...prev, description: e.target.value } : prev,
+                        )
+                      }
+                    />
+                    {descPh.length > 0 ? (
+                      <div className="bug-placeholder-list">
+                        <span className="bug-placeholder-head">
+                          检测到 {descPh.length} 处待补充占位（点击跳转到对应行并选中）：
+                        </span>
+                        {descPh.map((ph, idx) => {
+                          const pos = ph.lineText.indexOf(ph.token);
+                          const prefix = pos >= 0 ? ph.lineText.slice(0, pos) : ph.lineText;
+                          const suffix = pos >= 0 ? ph.lineText.slice(pos + ph.token.length) : "";
+                          return (
+                            <button
+                              key={`${ph.start}-${idx}`}
+                              type="button"
+                              className="bug-placeholder-item"
+                              onClick={() => jumpToDescPlaceholder(ph.start, ph.end, ph.lineNo)}
+                            >
+                              <span className="bug-placeholder-line">
+                                L{ph.lineNo}
+                              </span>
+                              <span className="bug-placeholder-text">
+                                {prefix}
+                                <mark className="bug-placeholder-mark">
+                                  {ph.token}
+                                </mark>
+                                {suffix}
+                              </span>
+                              <span className="bug-placeholder-jump">
+                                定位 ↗
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    ) : null}
+                  </div>
+                );
+              })()}
             </div>
 
             <div className="bug-card">
