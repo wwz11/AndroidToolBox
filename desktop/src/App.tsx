@@ -18,6 +18,7 @@ import Md5Page from "./pages/Md5Page";
 import Base64Page from "./pages/Base64Page";
 import BarcodePage from "./pages/BarcodePage";
 import GotaPage from "./pages/GotaPage";
+import FeishuAssistantPage from "./pages/FeishuAssistantPage";
 import SerialPage from "./pages/SerialPage";
 import { applyTheme, readStoredTheme, type ThemeId } from "./theme";
 
@@ -29,7 +30,8 @@ type NavKey =
   | "md5"
   | "barcode"
   | "base64"
-  | "gota";
+  | "gota"
+  | "feishu";
 
 type CloseAction = "tray" | "quit" | "cancel";
 
@@ -68,6 +70,7 @@ const NAV_GROUPS: {
       { key: "barcode", label: "条形码预览" },
       { key: "base64", label: "BASE64" },
       { key: "gota", label: "GOTA序列号分割器" },
+      { key: "feishu", label: "飞书 AI 助手" },
     ],
   },
 ];
@@ -614,6 +617,11 @@ export default function App() {
             <div className={nav === "gota" ? "page-keep" : "page-keep hidden"}>
               <ErrorBoundary title="GOTA 页出错了">
                 <GotaPage />
+              </ErrorBoundary>
+            </div>
+            <div className={nav === "feishu" ? "page-keep" : "page-keep hidden"}>
+              <ErrorBoundary title="飞书 AI 助手页出错了">
+                <FeishuAssistantPage pageActive={nav === "feishu"} />
               </ErrorBoundary>
             </div>
           </>

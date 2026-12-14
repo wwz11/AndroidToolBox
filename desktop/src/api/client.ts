@@ -203,7 +203,7 @@ import type {
 
 export * from './types';
 
-export const REQUIRED_API_REV = 93;
+export const REQUIRED_API_REV = 94;
 
 export const api = {
   health: () => request<HealthResponse>("/health"),
@@ -1926,4 +1926,87 @@ export const api = {
       { method: "POST", body: fd },
     );
   },
+
+  feishuAssistantStatus: () =>
+    request<FeishuAssistantStatus>("/feishu-assistant/status"),
+  feishuAssistantSaveConfig: (config: Partial<FeishuAssistantConfig>) =>
+    request<FeishuAssistantStatus>("/feishu-assistant/config", {
+      method: "PUT",
+      body: JSON.stringify(config),
+    }),
+  feishuAssistantStart: () =>
+    request<FeishuAssistantStatus>("/feishu-assistant/start", {
+      method: "POST",
+    }),
+  feishuAssistantStop: () =>
+    request<FeishuAssistantStatus>("/feishu-assistant/stop", {
+      method: "POST",
+    }),
+  feishuAssistantClearLogs: () =>
+    request<FeishuAssistantStatus>("/feishu-assistant/logs/clear", {
+      method: "POST",
+    }),
+  feishuAssistantMcpList: () =>
+    request<{ ok: boolean; detected: FeishuDetectedMcp[] }>(
+      "/feishu-assistant/mcp",
+      { method: "GET" },
+    ),
+  feishuAssistantMcpAuth: (command: string) =>
+    request<{ ok: boolean; message: string }>("/feishu-assistant/mcp/auth", {
+      method: "POST",
+      body: JSON.stringify({ command }),
+    }),
 };
+
+export interface FeishuCustomSkill {
+  name: string;
+  trigger: string;
+  description: string;
+  prompt: string;
+}
+
+export interface FeishuCustomMcpServer {
+  name: string;
+  command: string;
+  args: string[];
+  env: Array<{ name: string; value: string }>;
+  enabled: boolean;
+}
+
+export interface FeishuDetectedMcp {
+  name: string;
+  source: string;
+  type: string;
+  status: string;
+  target: string;
+  raw_cmd?: string;
+}
+
+export interface FeishuAssistantConfig {
+  app_id: string;
+  app_secret: string;
+  allowed_open_ids: string;
+  default_search_dir: string;
+  cmd_timeout: number;
+  local_ai_cli_cmd: string;
+  local_ai_model: string;
+  browser_cdp_url: string;
+  browser_headless: boolean;
+  browser_channel: string;
+  llm_base_url: string;
+  llm_api_key: string;
+  llm_model: string;
+  custom_skills: FeishuCustomSkill[];
+  custom_mcp_servers: FeishuCustomMcpServer[];
+  auto_start: boolean;
+}
+
+export interface FeishuAssistantStatus {
+  running: boolean;
+  last_error: string;
+  started_at: number | null;
+  has_credentials: boolean;
+  app_secret_masked: string;
+  config: FeishuAssistantConfig;
+  logs: string[];
+}

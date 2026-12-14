@@ -105,10 +105,14 @@ const QUICK_SYMPTOMS = [
 ];
 
 const REPRODUCIBILITY_OPTIONS = [
-  "始终复现 (Always Reproducible) 100%",
-  "大概率复现 (Frequently) >50%",
-  "偶现 (Occasionally) <50%",
-  "仅一次 / 难以复现 (Rarely)",
+  "100% - 始终复现 (Always Reproducible)",
+  "80%-99% - 频繁复现 (Frequently Reproducible)",
+  "30%-80% - 间歇性复现 (Intermittent Reproducible)",
+  "低于 30% - 偶尔复现 (Rarely Reproducible)",
+  "仅一次（Once）",
+  "不稳定复现 (Unreliable)",
+  "待进一步确认 (Unable to Reproduce)",
+  "无法复现 (Not Reproducible)",
 ];
 
 const DEFAULT_MODEL_ID = "gemini-4-hydrogen-medium";
@@ -2072,6 +2076,26 @@ export default function BugReportPanel({
                                     : prev,
                                 );
                                 setVersionOpen(false);
+                                void api
+                                  .adbBugProjects({ sw_version: v.name })
+                                  .then((pr) => {
+                                    const p = pr.project;
+                                    const se = pr.software_engineer;
+                                    if (p?.name) {
+                                      setDraft((prev) =>
+                                        prev
+                                          ? {
+                                              ...prev,
+                                              importProject: p.name,
+                                              assignee: se?.name || prev.assignee,
+                                              assigneeUserKey:
+                                                se?.user_key || prev.assigneeUserKey,
+                                            }
+                                          : prev,
+                                      );
+                                    }
+                                  })
+                                  .catch(() => {});
                               }}
                             >
                               <span className="emmc-assignee-name">

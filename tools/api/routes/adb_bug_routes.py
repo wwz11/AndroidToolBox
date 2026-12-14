@@ -810,7 +810,7 @@ def _build_draft_from_collect_summary(
         "title": title,
         "priority": priority,
         "priority_reason": f"结合报错特征与影响范围，建议设为 {priority}（{severity}）",
-        "reproducibility": "始终复现 (Always Reproducible) 100%" if "必现" in user_desc or "每次" in user_desc else ("偶现 (Occasionally) <50%" if "偶现" in user_desc or "偶尔" in user_desc else "大概率复现 (Frequently) >50%"),
+        "reproducibility": _normalize_reproducibility("始终复现" if "必现" in user_desc or "每次" in user_desc else ("偶现" if "偶现" in user_desc or "偶尔" in user_desc else "频繁复现"))[0],
         "reproducibility_reason": "按问题描述里的复现情况初步判断，提交前可再核对一下",
         "severity": severity,
         "module": module_name,
@@ -858,6 +858,88 @@ def _extract_build_number(display_id: str, incremental: str) -> str:
     return inc
 
 
+REPRODUCIBILITY_OPTIONS_META: list[tuple[str, str]] = [
+    ("100% - 始终复现 (Always Reproducible)", "zu3e6ao_p"),
+    ("80%-99% - 频繁复现 (Frequently Reproducible)", "7zn431sx3"),
+    ("30%-80% - 间歇性复现 (Intermittent Reproducible)", "xyv47g4ox"),
+    ("低于 30% - 偶尔复现 (Rarely Reproducible)", "_ha1n3n1x"),
+    ("仅一次（Once）", "bxefpy56x"),
+    ("不稳定复现 (Unreliable)", "aj94pt2qf"),
+    ("待进一步确认 (Unable to Reproduce)", "3kd721tt_"),
+    ("无法复现 (Not Reproducible)", "4cmmsrxv1"),
+]
+
+
+def _normalize_reproducibility(raw: str) -> tuple[str, str]:
+    """将复现概率文本映射到飞书项目 field_e2ce29 的标准 (option_name, option_id)。"""
+    text = (raw or "").strip()
+    low = text.lower()
+    for label, opt_id in REPRODUCIBILITY_OPTIONS_META:
+        if text == label or text == opt_id:
+            return label, opt_id
+    if any(k in low for k in ("100%", "始终", "必现", "always")):
+        return REPRODUCIBILITY_OPTIONS_META[0]
+    if any(k in low for k in ("80%", "99%", "频繁", "大概率", "frequent")):
+        return REPRODUCIBILITY_OPTIONS_META[1]
+    if any(k in low for k in ("30%", "间歇", "intermittent", "50%", "occasional", "偶现", "偶尔")):
+        return REPRODUCIBILITY_OPTIONS_META[2]
+    if any(k in low for k in ("低于", "rare")):
+        return REPRODUCIBILITY_OPTIONS_META[3]
+    if any(k in low for k in ("仅一次", "once")):
+        return REPRODUCIBILITY_OPTIONS_META[4]
+    if any(k in low for k in ("不稳定", "unreliable")):
+        return REPRODUCIBILITY_OPTIONS_META[5]
+    if any(k in low for k in ("无法复现", "not reproducible")):
+        return REPRODUCIBILITY_OPTIONS_META[7]
+    if any(k in low for k in ("待进一步", "unable")):
+        return REPRODUCIBILITY_OPTIONS_META[6]
+    return REPRODUCIBILITY_OPTIONS_META[0]
+
+
+def _extract_project_code(text: str) -> str:
+    """从软件版本名或搜索词中提取标准化项目编号（如 C-SBG-STB-26087 或 STB-26087）。"""
+    s = (text or "").strip()
+    if not s:
+        return ""
+    m = re.match(r"^([A-Za-z0-9]+(?:-[A-Za-z0-9]+){1,4}-\d{3,6})(?:[_.\s]|$)", s)
+    if m:
+        return m.group(1)
+    m2 = re.search(r"\b([A-Za-z]{2,8})[-_]?(\d{4,6})\b", s)
+    if m2:
+        return f"{m2.group(1).upper()}-{m2.group(2)}"
+    return ""
+
+
+def _score_project_candidate(name: str, query: str, proj_code: str) -> int:
+    """为候选项目名打分，优先精确匹配项目代号和编号数字。"""
+    cname = (name or "").strip().lower()
+    if not cname:
+        return -1
+    q_low = (query or "").strip().lower()
+    c_norm = re.sub(r"[-_\s]+", "", cname)
+    q_norm = re.sub(r"[-_\s]+", "", q_low)
+    code_low = (proj_code or "").strip().lower()
+    code_norm = re.sub(r"[-_\s]+", "", code_low)
+
+    score = 0
+    if q_low and cname == q_low:
+        score += 1000
+    if code_low and code_low in cname:
+        score += 500
+    if q_norm and q_norm in c_norm:
+        score += 400
+    if code_norm and code_norm in c_norm:
+        score += 350
+    num_m = re.search(r"(\d{4,6})", code_low or q_low)
+    if num_m:
+        num = num_m.group(1)
+        if re.search(rf"(?:^|[-_]){re.escape(num)}(?:$|[-_])", cname):
+            score += 300
+        elif num in cname:
+            score += 150
+    return score
+
+
 def _lookup_project_and_engineer(
     *,
     device_id: str = "",
@@ -869,6 +951,9 @@ def _lookup_project_and_engineer(
     display_id, incremental, model, name = _read_device_proj_props(device_id)
     sw_ver = (sw_version or "").strip() or display_id
     build_num = _extract_build_number(sw_ver, incremental)
+    q_raw = (q or "").strip()
+    proj_code = _extract_project_code(q_raw or sw_ver)
+    effective_q = proj_code or q_raw
 
     payload = {
         "project_key": project_key.strip() or DEFAULT_FEISHU_PROJECT_KEY,
@@ -876,7 +961,7 @@ def _lookup_project_and_engineer(
         "sw_incremental": build_num or name,
         "product_model": model,
         "product_name": name,
-        "q": (q or "").strip(),
+        "q": effective_q,
     }
     data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     req = urllib.request.Request(
@@ -888,7 +973,23 @@ def _lookup_project_and_engineer(
     with urllib.request.urlopen(req, timeout=20) as resp:
         raw = resp.read().decode("utf-8", errors="replace")
     parsed = json.loads(raw) if raw.strip() else {}
-    return parsed if isinstance(parsed, dict) else {}
+    if not isinstance(parsed, dict):
+        return {}
+
+    projects_list = parsed.get("projects") if isinstance(parsed.get("projects"), list) else []
+    if (proj_code or q_raw) and projects_list:
+        scored = sorted(
+            [p for p in projects_list if isinstance(p, dict)],
+            key=lambda p: _score_project_candidate(str(p.get("name") or ""), q_raw, proj_code),
+            reverse=True,
+        )
+        parsed["projects"] = scored
+        best = scored[0] if scored else None
+        if best is not None and _score_project_candidate(str(best.get("name") or ""), q_raw, proj_code) > 0:
+            parsed["project"] = {"id": best.get("id", ""), "name": best.get("name", "")}
+            if isinstance(best.get("software_engineer"), dict):
+                parsed["software_engineer"] = best["software_engineer"]
+    return parsed
 
 
 @router.get("/bug/projects")
@@ -1515,6 +1616,7 @@ def post_adb_bug_analyze(body: AdbBugAnalyzeBody) -> dict:
         f"写作要求：\n"
         f"- **像真人测试同事手写的提单一样自然精炼**，不要有“根据以上信息综合分析”、“功能正常响应，界面展示与交互符合预期”这类生硬模板腔或机翻味；\n"
         f"- **严禁凭空编造复现步骤！** 请对照【页面跳转与交互轨迹】、【当前 UI 文本】、设备截图与【日志错误摘录】，还原真实经过的页面（Activity/包名）、遥控器操作路径和具体报错。\n"
+        f"- **多次复现现象不同必须全量写入！** 若用户描述或日志中存在多次复现出现不同异常表现（例如有时闪退、有时卡死/黑屏、有时弹出不同报错），务必在 `actual_result` 与 `description` 的【实际结果】中分条写明**每一种不同现象及对应差异/频次**，不要只挑一种概括。\n"
         f"- 若提供了【关联测试用例参考】，请结合该用例的测试目标、前置条件与预期标准，优化缺陷标题、复现步骤描述和 `expected_result`（但不得违背实际日志事实）。\n"
         f"- 若存在【用例关联只读命令实测结果】、【按场景智能补充状态日志】或【串口日志摘要】，请直接引用其中的真实输出填写 `actual_result` 与正文证据。\n"
         f"- 若现有日志仍不足以定位问题，你可以**主动执行只读 `adb -s {body.device_id.strip()} shell ...` 命令**（如 `dumpsys ...`、`getprop`、`logcat -d -b all`、`ls /data/anr` 等）或读取 `{out_dir}` 下完整日志补充取证，但严禁执行 `reboot`/`rm`/`pm clear` 等写操作。\n"
@@ -1536,7 +1638,7 @@ def post_adb_bug_analyze(body: AdbBugAnalyzeBody) -> dict:
         f"- title: `[模块] 简明现象描述`（一眼看懂问题）\n"
         f"- priority: `P0` / `P1` / `P2` / `P3`\n"
         f"- priority_reason: 用一句大白话说清为什么定这个优先级（例如影响哪些核心使用场景、日志报错有多严重）\n"
-        f"- reproducibility: 必须从以下 4 项中选其一：`始终复现 (Always Reproducible) 100%`、`大概率复现 (Frequently) >50%`、`偶现 (Occasionally) <50%`、`仅一次 / 难以复现 (Rarely)`\n"
+        f"- reproducibility: 必须从以下 8 项中选其一：`100% - 始终复现 (Always Reproducible)`、`80%-99% - 频繁复现 (Frequently Reproducible)`、`30%-80% - 间歇性复现 (Intermittent Reproducible)`、`低于 30% - 偶尔复现 (Rarely Reproducible)`、`仅一次（Once）`、`不稳定复现 (Unreliable)`、`待进一步确认 (Unable to Reproduce)`、`无法复现 (Not Reproducible)`\n"
         f"- reproducibility_reason: 用一句大白话说明判断依据（结合日志重复度或用户描述）\n"
         f"- severity: `致命` / `严重` / `一般` / `建议`\n"
         f"- module: 所属模块名称\n"
@@ -1787,16 +1889,7 @@ def post_adb_bug_analyze(body: AdbBugAnalyzeBody) -> dict:
         prio = "P1"
 
     raw_repro = str(draft.get("reproducibility") or "").strip()
-    if "始终" in raw_repro or "100%" in raw_repro or "always" in raw_repro.lower() or "必现" in raw_repro:
-        repro_val = "始终复现 (Always Reproducible) 100%"
-    elif "大概率" in raw_repro or "50%" in raw_repro or "frequent" in raw_repro.lower():
-        repro_val = "大概率复现 (Frequently) >50%"
-    elif "偶现" in raw_repro or "occasional" in raw_repro.lower():
-        repro_val = "偶现 (Occasionally) <50%"
-    elif "仅一次" in raw_repro or "rare" in raw_repro.lower():
-        repro_val = "仅一次 / 难以复现 (Rarely)"
-    else:
-        repro_val = "始终复现 (Always Reproducible) 100%"
+    repro_val, _ = _normalize_reproducibility(raw_repro)
 
     ai_rec_raw = draft.get("recommended_files")
     ai_rec_tokens = [
@@ -1904,9 +1997,9 @@ def post_adb_bug_submit(body: AdbBugSubmitBody) -> dict:
         f"设备 SN: {body.device_id.strip()}" if body.device_id.strip() else "",
         f"导入项目: {body.import_project.strip()}" if body.import_project.strip() else "",
         f"软件版本: {sw_version}" if sw_version else "",
-        f"复现概率 (Reproducibility): {body.reproducibility.strip()}" if body.reproducibility.strip() else "",
     ]
     env_info = "\n".join(p for p in env_parts if p)
+    repro_label, repro_opt_id = _normalize_reproducibility(body.reproducibility.strip())
 
     payload = {
         "title": body.title.strip(),
@@ -1930,7 +2023,9 @@ def post_adb_bug_submit(body: AdbBugSubmitBody) -> dict:
         "assignee_user_key": body.assignee_user_key.strip(),
         "priority": body.priority.strip() or "P1",
         "priority_value": body.priority_value.strip() or "option_2",
-        "reproducibility": body.reproducibility.strip(),
+        "reproducibility": repro_label,
+        "reproducibility_value": repro_opt_id,
+        "reproducibility_field_key": "field_e2ce29",
         "project_key": body.project_key.strip() or DEFAULT_FEISHU_PROJECT_KEY,
         "test_case_id": body.test_case_id.strip(),
         "test_case_name": body.test_case_name.strip(),

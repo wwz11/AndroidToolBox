@@ -18,6 +18,7 @@ from tools.api.routes import (
     adb_ops,
     adb_stream,
     emmc_api,
+    feishu_assistant_api,
     health,
     keycheck_api,
     local_tools,
@@ -27,6 +28,7 @@ from tools.api.routes import (
     unifykey,
 )
 from tools.bundled_paths import ensure_app_vendor_tree
+from tools.feishu_assistant.manager import feishu_assistant_manager
 from tools.log_manager import schedule_background_cleanup
 from tools.version import __version__
 
@@ -130,4 +132,10 @@ def create_app() -> FastAPI:
     app.include_router(serial_api.router, prefix="/serial", tags=["serial"])
     app.include_router(remote_api.router, prefix="/remote", tags=["remote"])
     app.include_router(emmc_api.router, prefix="/emmc", tags=["emmc"])
+    app.include_router(
+        feishu_assistant_api.router,
+        prefix="/feishu-assistant",
+        tags=["feishu-assistant"],
+    )
+    feishu_assistant_manager.maybe_auto_start()
     return app

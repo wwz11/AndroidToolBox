@@ -9,7 +9,7 @@ from tools.version import BUILD_TAG, __version__
 
 router = APIRouter(tags=["health"])
 
-API_REV = 93
+API_REV = 94
 FEATURES = (
     "adb.devices",
     "adb.device.shell_ws",
