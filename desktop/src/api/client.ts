@@ -1963,6 +1963,7 @@ export interface FeishuCustomSkill {
   trigger: string;
   description: string;
   prompt: string;
+  source_path?: string;
 }
 
 export interface FeishuCustomMcpServer {

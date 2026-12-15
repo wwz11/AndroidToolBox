@@ -110,9 +110,10 @@ def _normalize_custom_skills(raw: Any) -> list[dict[str, str]]:
         trigger = str(item.get("trigger") or "").strip()
         description = str(item.get("description") or "").strip()
         prompt = str(item.get("prompt") or "").strip()
+        source_path = str(item.get("source_path") or "").strip()
         if trigger and not trigger.startswith("/"):
             trigger = "/" + trigger
-        if not trigger or not prompt:
+        if not trigger or (not prompt and not source_path):
             continue
         key = trigger.lower()
         if key in seen_triggers:
@@ -124,9 +125,70 @@ def _normalize_custom_skills(raw: Any) -> list[dict[str, str]]:
                 "trigger": trigger,
                 "description": description,
                 "prompt": prompt,
+                "source_path": source_path,
             }
         )
     return result
+
+
+def _match_custom_skill(prompt: str, custom_skills: list[dict[str, str]]) -> dict[str, str] | None:
+    """根据所有自定义 Skill 的名称、触发词与说明动态匹配最相关的 Skill，无需硬编码特定 Skill。"""
+    p_low = (prompt or "").strip().lower()
+    if not p_low or not custom_skills:
+        return None
+    stopwords = {
+        "the", "and", "for", "with", "use", "when", "user", "wants", "this", "that",
+        "from", "into", "via", "skill", "tool", "tools", "使用", "用于", "功能", "支持", "相关", "操作",
+    }
+    best_skill: dict[str, str] | None = None
+    best_score = 0
+    for sk in custom_skills:
+        name = str(sk.get("name") or "").strip()
+        trig = str(sk.get("trigger") or "").strip()
+        desc = str(sk.get("description") or "").strip()
+        score = 0
+
+        trig_bare = trig.lstrip("/").lower()
+        if trig_bare and len(trig_bare) >= 2 and trig_bare in p_low:
+            score += 10
+        name_low = name.lower()
+        if name_low and len(name_low) >= 2 and name_low in p_low:
+            score += 10
+
+        for part in re.findall(r"[a-z0-9_-]{3,}|[\u4e00-\u9fff]{2,}", f"{name} {trig_bare} {desc}".lower()):
+            if part in stopwords:
+                continue
+            if part in p_low:
+                score += 3 if (part in name_low or part in trig_bare) else 2
+            elif len(part) >= 4 and any(sub in p_low for sub in re.split(r"[-_]", part) if len(sub) >= 3 and sub not in stopwords):
+                score += 2
+
+        if score > best_score:
+            best_score = score
+            best_skill = {
+                "name": name or trig or "custom-skill",
+                "trigger": trig,
+                "prompt": str(sk.get("prompt") or ""),
+                "source_path": str(sk.get("source_path") or ""),
+            }
+    return best_skill if best_score >= 4 else None
+
+
+def _resolve_skill_prompt(skill: dict[str, str] | None) -> str:
+    """若 Skill 关联了本地 SKILL.md 路径，则每次执行时实时读取最新磁盘内容，改文件即生效。"""
+    if not skill:
+        return ""
+    src = str(skill.get("source_path") or "").strip().strip('"')
+    if src:
+        try:
+            p = Path(src)
+            if p.is_file():
+                raw = p.read_text(encoding="utf-8").strip()
+                m = re.match(r"^---\r?\n[\s\S]*?\r?\n---\r?\n?([\s\S]*)$", raw)
+                return (m.group(1).strip() if m else raw) or str(skill.get("prompt") or "")
+        except Exception:
+            pass
+    return str(skill.get("prompt") or "")
 
 
 def _format_help_text(custom_skills: list[dict[str, str]] | None = None) -> str:
@@ -275,7 +337,7 @@ class FeishuAssistantManager:
             for k in DEFAULT_CONFIG:
                 if k in patch:
                     if k == "cmd_timeout":
-                        cfg[k] = max(10, min(3600, int(patch[k] or 600)))
+                        cfg[k] = max(10, min(7200, int(patch[k] or 600)))
                     elif k in ("browser_headless", "auto_start"):
                         cfg[k] = bool(patch[k])
                     elif k == "custom_skills":
@@ -732,11 +794,12 @@ class FeishuAssistantManager:
                     break
             if matched_prefix:
                 args_text = text[len(matched_prefix) :].strip()
-                skill_prompt = str(skill.get("prompt") or "").strip()
+                skill_prompt = _resolve_skill_prompt(skill)
                 self._active_skills[open_id] = {
                     "name": sname or matched_prefix,
                     "trigger": trig,
                     "prompt": skill_prompt,
+                    "source_path": str(skill.get("source_path") or ""),
                 }
                 self._log(f"激活自定义 Skill [{matched_prefix}] -> {sname}")
                 if not args_text:
@@ -816,20 +879,12 @@ class FeishuAssistantManager:
             cli_model = (cfg.get("local_ai_model") or "").strip()
             history = list(self._chat_histories.get(open_id) or [])
             active_skill = self._active_skills.get(open_id)
-            if active_skill is None:
-                p_low = prompt.lower()
-                for sk in cfg.get("custom_skills") or []:
-                    sk_blob = f"{sk.get('name', '')} {sk.get('trigger', '')} {sk.get('description', '')}".lower()
-                    if any(k in sk_blob for k in ("gota", "ota")) and any(
-                        k in p_low for k in ("gota", "ota", "分组", "设备组", "分配", "partner.android.com", "serial:")
-                    ):
-                        active_skill = {
-                            "name": str(sk.get("name") or sk.get("trigger") or "gota-release"),
-                            "trigger": str(sk.get("trigger") or ""),
-                            "prompt": str(sk.get("prompt") or ""),
-                        }
-                        self._active_skills[open_id] = active_skill
-                        break
+            custom_skills = cfg.get("custom_skills") or []
+            if active_skill is None and custom_skills:
+                matched_sk = _match_custom_skill(prompt, custom_skills)
+                if matched_sk is not None:
+                    active_skill = matched_sk
+                    self._active_skills[open_id] = active_skill
             timeout_sec = int(cfg.get("cmd_timeout") or 600)
             self._log(
                 f"开始 AI 处理 [{open_id}]（上下文 {len(history)} 轮"
@@ -837,11 +892,19 @@ class FeishuAssistantManager:
                 + f"，无变化超时 {timeout_sec}s）"
             )
             prompt_parts: list[str] = []
-            if active_skill and active_skill.get("prompt"):
+            resolved_skill_prompt = _resolve_skill_prompt(active_skill)
+            if active_skill and resolved_skill_prompt:
                 prompt_parts.append(
                     f"【当前激活的 Skill 规范（{active_skill['name']}，全程必须严格遵守包括最终核查与截图步骤）】\n"
-                    f"{active_skill['prompt']}"
+                    f"{resolved_skill_prompt}"
                 )
+            elif custom_skills:
+                catalog_lines = ["【已配置的自定义 Skill 目录（若当前任务属于其中某项，请按对应 Skill 规范执行）】"]
+                for sk in custom_skills:
+                    catalog_lines.append(
+                        f"- {sk.get('trigger', '')}（{sk.get('name', '')}）：{sk.get('description', '')}"
+                    )
+                prompt_parts.append("\n".join(catalog_lines))
             if history:
                 ctx_lines = ["以下是同一任务的近期对话上下文，请结合上下文继续处理当前请求："]
                 for idx, (u_msg, a_msg) in enumerate(history, start=1):

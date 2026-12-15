@@ -7,6 +7,7 @@ from __future__ import annotations
 import ctypes
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -19,6 +20,29 @@ from typing import Callable
 from PIL import ImageGrab
 
 MAX_OUTPUT_CHARS = 3500
+_PROGRESS_LINE_RE = re.compile(
+    r"^(?:[-*•]\s*)?(?:上传|下载|处理|校验|发布|执行)?进度[:：]\s*\d{1,3}%(?:\s*[（(].*[)）])?$"
+)
+
+
+def _is_progress_line(line: str) -> bool:
+    """判断单行文本是否为实时百分比进度播报。"""
+    s = (line or "").strip()
+    if not s or len(s) > 120:
+        return False
+    return bool(_PROGRESS_LINE_RE.match(s) or re.search(r"(?:进度|progress)\s*[:：]?\s*\d{1,3}%", s, re.I))
+
+
+def _compact_progress_lines(text: str) -> str:
+    """最终回复中若包含多条刷屏百分比进度行，过滤中间过程行以保持卡片整洁。"""
+    lines = text.splitlines()
+    progress_indices = [i for i, ln in enumerate(lines) if _PROGRESS_LINE_RE.match(ln.strip())]
+    if len(progress_indices) < 2:
+        return text
+    drop = set(progress_indices)
+    cleaned = [ln for i, ln in enumerate(lines) if i not in drop]
+    out = re.sub(r"\n{3,}", "\n\n", "\n".join(cleaned)).strip()
+    return out or text
 
 
 def _no_window_kwargs() -> dict[str, object]:
@@ -520,13 +544,14 @@ def _run_agy_acp(
     last_activity = [time.monotonic()]
     last_progress_sent = [time.monotonic()]
     last_progress_desc = [""]
+    last_text_progress_ts = [0.0]
     progress_count = [0]
     last_action_desc = ["正在初始化 AI 会话..."]
 
-    def _touch_activity(action_desc: str = "") -> None:
+    def _touch_activity(action_desc: str = "", *, force: bool = True) -> None:
         with activity_lock:
             last_activity[0] = time.monotonic()
-            if action_desc:
+            if action_desc and (force or (time.monotonic() - last_text_progress_ts[0] >= 15.0)):
                 last_action_desc[0] = action_desc
 
     def _watchdog() -> None:
@@ -592,26 +617,41 @@ def _run_agy_acp(
                     content = upd.get("content") or {}
                     if content.get("type") == "text" and content.get("text"):
                         chunks.append(str(content["text"]))
-                        total_chars = sum(len(c) for c in chunks)
-                        _touch_activity(f"正在生成回复（已输出 {total_chars} 字）")
+                        joined_lines = [
+                            ln.strip()
+                            for ln in "".join(chunks).splitlines()
+                            if ln.strip()
+                            and not ln.strip().startswith(("[FEISHU_IMAGE:", "[FEISHU_FILE:", "```"))
+                        ]
+                        if joined_lines:
+                            latest_ln = joined_lines[-1]
+                            if len(latest_ln) > 120:
+                                latest_ln = latest_ln[:120] + "…"
+                            if _is_progress_line(latest_ln):
+                                last_text_progress_ts[0] = time.monotonic()
+                            _touch_activity(latest_ln)
+                        else:
+                            total_chars = sum(len(c) for c in chunks)
+                            _touch_activity(f"正在生成回复（已输出 {total_chars} 字）", force=False)
                 elif supd == "tool_call":
                     friendly = _summarize_tool_action(upd)
-                    _touch_activity(f"{friendly}...")
+                    _touch_activity(f"{friendly}...", force=False)
                     if log_cb:
                         log_cb(f"AI 调用工具: {friendly}")
                 elif supd == "tool_call_update":
                     friendly = _summarize_tool_action(upd)
-                    _touch_activity(f"{friendly}...")
+                    _touch_activity(f"{friendly}...", force=False)
                 elif supd == "agent_thought_chunk":
-                    _touch_activity("正在结合 Skill 规则分析处理...")
+                    _touch_activity("正在结合 Skill 规则分析处理...", force=False)
 
                 now_ts = time.monotonic()
-                if progress_cb and progress_count[0] < 6:
+                if progress_cb and progress_count[0] < 300:
                     with activity_lock:
                         desc = last_action_desc[0]
                     since_last = now_ts - last_progress_sent[0]
                     changed = desc != last_progress_desc[0]
-                    if (changed and since_last >= 45.0) or since_last >= 90.0:
+                    min_interval = 5.0 if _is_progress_line(desc) else 15.0
+                    if (changed and since_last >= min_interval) or since_last >= 60.0:
                         last_progress_sent[0] = now_ts
                         last_progress_desc[0] = desc
                         progress_count[0] += 1
@@ -763,7 +803,7 @@ def _run_agy_acp(
             {"sessionId": sid, "prompt": [{"type": "text", "text": prompt}]},
         )
         _, p_err = _wait_id(next_id, chunks=chunks)
-        text = "".join(chunks).strip()
+        text = _compact_progress_lines("".join(chunks).strip())
         elapsed = time.monotonic() - t0
         if p_err:
             if log_cb:
@@ -825,7 +865,8 @@ def run_local_ai_cli(
             "不要只回复“正在处理/请稍候”就提前结束。"
             f"{mcp_hint}"
             f"如任务需要网页操作，请优先在后台无头模式下运行（除非遇到需要用户扫码/输入账号密码的登录页）；若当前环境没有已登录的浏览器工具，可选调用本机浏览器接口 `POST http://127.0.0.1:{api_port}/feishu-assistant/browser`"
-            "（JSON 参数 `{\"action\":\"open|click|type|text|shot|fullshot|eval|close\",\"arg1\":\"...\",\"arg2\":\"...\"}`，若环境变量 `TOOLBOX_API_TOKEN` 非空附带请求头 `X-Toolbox-Token`）；如有其他可用浏览器/MCP 工具也可直接使用。"
+            "（JSON 参数 `{\"action\":\"open|click|type|upload|text|shot|fullshot|eval|close\",\"arg1\":\"...\",\"arg2\":\"...\"}`，若环境变量 `TOOLBOX_API_TOKEN` 非空附带请求头 `X-Toolbox-Token`）；如有其他可用浏览器/MCP 工具也可直接使用。"
+            "若遇到大文件下载（如从 Jenkins 下载 OTA 包）或网页上传（如向 GOTA Portal 上传大包），请不要在单条命令里死等完成，而是后台异步下载/上传后每 20~30 秒检查一次已下载大小或页面上传百分比，并直接输出一行简短进度（如 `下载进度：45%`、`上传进度：60%`），这样飞书进度卡片会实时刷新且不会超时。"
             "如果任务需要把截图/图片或导出的文件发回飞书，请在最终回复中分别单独附带一行：`[FEISHU_IMAGE:图片绝对路径]` 或 `[FEISHU_FILE:文件绝对路径]`。"
             "若是网页自动化操作（如在 Portal 新增设备/修改配置并验证完成），建议顺手调用 `shot` 截取最终结果页并通过 `[FEISHU_IMAGE:图片绝对路径]` 一并发回飞书留证。\n\n"
             f"用户请求：\n{prompt}"

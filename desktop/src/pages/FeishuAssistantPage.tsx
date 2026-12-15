@@ -14,6 +14,7 @@ import {
   type FeishuCustomSkill,
   type FeishuDetectedMcp,
 } from "../api/client";
+import { reportActivity } from "../activity";
 import { useStatusNotify, useToast } from "../components/toast";
 import { toErrorMessage } from "../errors";
 import "../styles/feishu-assistant.css";
@@ -43,6 +44,7 @@ const EMPTY_SKILL: FeishuCustomSkill = {
   trigger: "",
   description: "",
   prompt: "",
+  source_path: "",
 };
 
 function parseSkillMarkdown(raw: string, filename: string): FeishuCustomSkill {
@@ -70,7 +72,7 @@ function parseSkillMarkdown(raw: string, filename: string): FeishuCustomSkill {
     .replace(/[^a-z0-9_-]+/g, "-")
     .replace(/^-+|-+$/g, "");
   const trigger = `/${slug || "skill"}`;
-  return { name, trigger, description, prompt: body };
+  return { name, trigger, description, prompt: body, source_path: "" };
 }
 
 function formatUptime(startedAt?: number | null): string | null {
@@ -232,6 +234,21 @@ export default function FeishuAssistantPage({
   }, []);
 
   useEffect(() => {
+    void fetchStatus(true);
+  }, [fetchStatus]);
+
+  useEffect(() => {
+    const running = Boolean(statusData?.running);
+    reportActivity("feishu:service", running, running ? "飞书 AI 服务运行中" : "");
+  }, [statusData?.running]);
+
+  useEffect(() => {
+    return () => {
+      reportActivity("feishu:service", false);
+    };
+  }, []);
+
+  useEffect(() => {
     if (!pageActive) return;
     void fetchStatus(!syncedOnceRef.current);
     void refreshCliStatus();
@@ -340,8 +357,9 @@ export default function FeishuAssistantPage({
   function commitSkillDraft() {
     let trigger = skillDraft.trigger.trim();
     const prompt = skillDraft.prompt.trim();
-    if (!trigger || !prompt) {
-      toast.push("请填写 AI 触发命令（如 /daily）与 Skill 提示词内容", "err");
+    const sourcePath = (skillDraft.source_path || "").trim();
+    if (!trigger || (!prompt && !sourcePath)) {
+      toast.push("请填写 AI 触发命令（如 /daily）与 Skill 提示词或本地文件路径", "err");
       return;
     }
     if (!trigger.startsWith("/")) trigger = "/" + trigger;
@@ -350,6 +368,7 @@ export default function FeishuAssistantPage({
       trigger,
       description: skillDraft.description.trim(),
       prompt,
+      source_path: sourcePath,
     };
     const next = [...(form.custom_skills || [])];
     if (skillEditingIdx === -1 || skillEditingIdx == null) {
@@ -376,6 +395,8 @@ export default function FeishuAssistantPage({
       if (files.length === 1) {
         const text = await files[0].text();
         const parsed = parseSkillMarkdown(text, files[0].name);
+        const electronPath = (files[0] as File & { path?: string }).path || "";
+        if (electronPath) parsed.source_path = electronPath;
         setSkillDraft(parsed);
         setSkillEditingIdx(-1);
         setRightTab("skills");
@@ -386,6 +407,8 @@ export default function FeishuAssistantPage({
       for (const f of files) {
         const text = await f.text();
         const parsed = parseSkillMarkdown(text, f.name);
+        const electronPath = (f as File & { path?: string }).path || "";
+        if (electronPath) parsed.source_path = electronPath;
         if (!parsed.prompt.trim()) continue;
         const idx = existing.findIndex(
           (s) => s.trigger.toLowerCase() === parsed.trigger.toLowerCase(),
@@ -742,10 +765,10 @@ export default function FeishuAssistantPage({
                   />
                   <Field
                     label="AI 无变化超时（秒）"
-                    hint="有进展不计时，默认 600（10 分钟）"
+                    hint="有进展不计时，10~7200，默认 600（10 分钟）"
                     type="number"
                     min={10}
-                    max={3600}
+                    max={7200}
                     value={form.cmd_timeout}
                     onChange={(e) =>
                       updateField("cmd_timeout", Number(e.target.value) || 600)
@@ -973,6 +996,18 @@ export default function FeishuAssistantPage({
                           }))
                         }
                         placeholder="简述该 AI Skill 的用途"
+                      />
+                      <Field
+                        label="关联本地 SKILL.md 路径（可选，支持改文件热更新）"
+                        type="text"
+                        value={skillDraft.source_path || ""}
+                        onChange={(e) =>
+                          setSkillDraft((prev) => ({
+                            ...prev,
+                            source_path: e.target.value,
+                          }))
+                        }
+                        placeholder="如 E:\AntogravityProject\SKILL\gota-release\SKILL.md"
                       />
                       <label className="ui-field">
                         <span className="ui-field-label">

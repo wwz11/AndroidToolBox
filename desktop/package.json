@@ -1,7 +1,7 @@
 {
   "name": "toolbox-desktop",
   "private": true,
-  "version": "2026.12.31",
+  "version": "2026.12.32",
   "description": "AndroidTVTestToolBox Electron shell",
   "author": "AndroidTVTestToolBox",
   "main": "electron/main.cjs",

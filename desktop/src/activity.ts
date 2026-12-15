@@ -1,6 +1,6 @@
 /** 后台任务 / 已打开会话：托盘 + 左侧导航共用。 */
 
-export type ActivityNav = "devices" | "emmc" | "monkey" | "serial";
+export type ActivityNav = "devices" | "emmc" | "monkey" | "serial" | "feishu";
 
 export type ActivityEntry = {
   id: string;
@@ -17,6 +17,7 @@ function navOf(id: string): ActivityNav {
   if (id.startsWith("emmc:")) return "emmc";
   if (id.startsWith("monkey:")) return "monkey";
   if (id.startsWith("serial:")) return "serial";
+  if (id.startsWith("feishu:")) return "feishu";
   return "devices";
 }
 

@@ -130,7 +130,10 @@ class BrowserController:
                 for ch in channels:
                     try:
                         effective_headless = self._headless and not self._temp_visible
-                        kwargs: dict[str, Any] = {"headless": effective_headless}
+                        kwargs: dict[str, Any] = {
+                            "headless": effective_headless,
+                            "viewport": {"width": 1440, "height": 900},
+                        }
                         if ch:
                             kwargs["channel"] = ch
                         self._context = self._playwright.chromium.launch_persistent_context(
@@ -219,6 +222,18 @@ class BrowserController:
 
         return self._run(_task)
 
+    def upload_file(self, selector: str, file_path: str) -> str:
+        def _task() -> str:
+            fp = Path(file_path.strip().strip('"').strip("'"))
+            if not fp.is_file():
+                raise FileNotFoundError(f"待上传文件不存在: {fp}")
+            page = self._ensure_page()
+            sel = selector.strip() or 'input[type="file"]'
+            page.locator(sel).first.set_input_files(str(fp), timeout=30000)
+            return f"已向 {sel} 传入文件: {fp.name}"
+
+        return self._run(_task)
+
     def get_text(self, selector: str | None = None) -> str:
         def _task() -> str:
             page = self._ensure_page()
@@ -228,13 +243,30 @@ class BrowserController:
 
         return self._run(_task)
 
-    def screenshot(self, full_page: bool = False) -> Path:
+    def screenshot(self, full_page: bool = False, selector: str = "") -> Path:
         def _task() -> Path:
             page = self._ensure_page()
             tmp_dir = Path(tempfile.gettempdir()) / "feishu_pc_assistant"
             tmp_dir.mkdir(parents=True, exist_ok=True)
-            img_path = tmp_dir / "browser_shot.png"
-            page.screenshot(path=str(img_path), full_page=full_page)
+            ts = int(time.time() * 1000)
+            img_path = tmp_dir / f"browser_shot_{ts}.png"
+            sel = (selector or "").strip()
+            if sel:
+                loc = page.locator(sel).first
+                loc.scroll_into_view_if_needed(timeout=5000)
+                loc.screenshot(path=str(img_path))
+            else:
+                page.screenshot(path=str(img_path), full_page=full_page)
+            try:
+                old = sorted(
+                    tmp_dir.glob("browser_shot_*.png"),
+                    key=lambda p: p.stat().st_mtime,
+                    reverse=True,
+                )
+                for p in old[20:]:
+                    p.unlink(missing_ok=True)
+            except Exception:
+                pass
             return img_path
 
         return self._run(_task)

@@ -104,10 +104,15 @@ def run_browser_action(body: BrowserActionBody) -> dict[str, Any]:
             return {"ok": True, "result": browser_controller.click(body.arg1)}
         if act == "type":
             return {"ok": True, "result": browser_controller.type_text(body.arg1, body.arg2)}
+        if act == "upload":
+            return {"ok": True, "result": browser_controller.upload_file(body.arg1, body.arg2)}
         if act == "text":
             return {"ok": True, "result": browser_controller.get_text(body.arg1 or None)}
         if act in ("shot", "fullshot"):
-            img = browser_controller.screenshot(full_page=(act == "fullshot"))
+            img = browser_controller.screenshot(
+                full_page=(act == "fullshot"),
+                selector=body.arg1,
+            )
             return {"ok": True, "result": f"已截图：{img}", "image_path": str(img)}
         if act == "eval":
             return {"ok": True, "result": browser_controller.eval_js(body.arg1)}
